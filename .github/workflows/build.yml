@@ -1,0 +1,33 @@
+name: Build TV OS
+
+on:
+  push:
+    branches: [ "main" ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачиваем исходники
+        uses: actions/checkout@v4
+
+      - name: Ставим компилятор и SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev
+
+      - name: Компилируем tv_os
+        run: |
+          g++ -O3 -s -std=c++17 tv_os.cpp -o tv_os -lSDL2 -lSDL2_ttf
+
+      - name: Публикуем готовый файл в Releases (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest TV OS Build
+          files: |
+            tv_os
+            version.txt
