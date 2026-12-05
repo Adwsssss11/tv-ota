@@ -510,8 +510,8 @@ int main() {
                         } else if (act == "KERNEL_PANIC") {
                             showToast("Инициализация Kernel Panic...");
                             SDL_RenderPresent(ren);
-                            SDL_Delay(600);
-                            system("sync && echo 1 > /proc/sys/kernel/sysrq && echo c > /proc/sysrq-trigger");
+                            SDL_Delay(500);
+                            system("sync && dmesg -n 8 && chvt 1 && echo 1 > /proc/sys/kernel/sysrq && echo c > /proc/sysrq-trigger");
                         } else if (act == "DISABLE_DEV") {
                             devMode = false;
                             system("rm -f /opt/tv-os/.devmode");
