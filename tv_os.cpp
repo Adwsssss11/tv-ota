@@ -82,7 +82,7 @@ std::string getTime() {
 
 std::string getVersion() {
     std::ifstream f("/opt/tv-os/version.txt");
-    std::string v = "1.1";
+    std::string v = "1.4";
     if (f.is_open()) std::getline(f, v);
     return v;
 }
@@ -98,6 +98,17 @@ std::string getAvailUpdate() {
 bool isInstalled(const std::string& bin) {
     std::string cmd = "which " + bin + " >/dev/null 2>&1";
     return system(cmd.c_str()) == 0;
+}
+
+bool isInstalling(const std::string& pkg) {
+    return fs::exists("/tmp/installing_" + pkg);
+}
+
+void installInBackground(const std::string& pkg) {
+    if (isInstalling(pkg)) return;
+    std::string lock = "/tmp/installing_" + pkg;
+    std::string cmd = "(touch " + lock + " && DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq " + pkg + " ; rm -f " + lock + ") >/dev/null 2>&1 &";
+    system(cmd.c_str());
 }
 
 std::vector<FileEntry> scanDir(const fs::path& dir, const fs::path& root) {
@@ -158,10 +169,15 @@ int main() {
             { "Об устройстве", "Характеристики оборудования и сведения о системе", "ABOUT_MENU" }
         };
         if (devMode) {
-            s.push_back({ "Терминал", "Системная консоль", "TERM" });
-            s.push_back({ "Перезапуск оболочки", "Обновить интерфейс", "RESTART_UI" });
+            s.push_back({ "Для разработчиков", "Отладка, терминал и системные параметры", "DEV_MENU" });
         }
         return s;
+    };
+
+    std::vector<SettingItem> devItems = {
+        { "Терминал", "Открыть системную консоль (bash)", "TERM" },
+        { "Перезапуск оболочки", "Принудительно перезагрузить интерфейс", "RESTART_UI" },
+        { "Отключить режим разработчика", "Скрыть это меню из настроек", "DISABLE_DEV" }
     };
 
     auto buildHardwareInfo = [&]() {
@@ -186,13 +202,22 @@ int main() {
     std::vector<SettingItem> settingsList = buildSettings();
     std::vector<std::pair<std::string, std::string>> hwInfo = buildHardwareInfo();
 
-    int screen = 0, sel = 0, fileIdx = 0, setIdx = 0, mktIdx = 0, hwIdx = 0;
+    // 0: Главная, 1: Файлы, 2: Настройки, 3: Маркет, 4: Об устройстве, 5: Обновление ПО, 6: Для разработчиков
+    int screen = 0;
+    int sel = 0, fileIdx = 0, setIdx = 0, mktIdx = 0, hwIdx = 0, devIdx = 0;
     float listCursorY = 0.0f;
     std::vector<FileEntry> files = scanDir(currentDir, rootStorage);
     std::string statusNote = "";
-    std::string otaStateText = "Проверка обновлений...";
-    bool otaChecked = false;
-    bool needRestartAfterOta = false;
+    Uint32 toastTimer = 0;
+    std::string toastMsg = "";
+
+    auto showToast = [&](const std::string& msg) {
+        toastMsg = msg;
+        toastTimer = SDL_GetTicks() + 2500;
+    };
+
+    int otaStep = 0;
+    std::string foundUpdateVer = "";
     SDL_Color cBg      = { 12, 14, 18, 255 };
     SDL_Color cCard    = { 24, 28, 35, 255 };
     SDL_Color cFocus   = { 240, 243, 248, 255 };
@@ -201,6 +226,7 @@ int main() {
     SDL_Color cMuted   = { 128, 136, 152, 255 };
     SDL_Color cAccent  = { 56, 152, 236, 255 };
     SDL_Color cGreen   = { 46, 184, 114, 255 };
+    SDL_Color cAmber   = { 235, 168, 52, 255 };
 
     bool running = true;
     SDL_Event e;
@@ -274,17 +300,17 @@ int main() {
                         if (act == "WIFI") system("xterm -fullscreen -e nmtui");
                         else if (act == "HDMI_AUDIO") {
                             system("pactl set-card-profile 0 output:hdmi-stereo 2>/dev/null || true");
-                            statusNote = "Аудиовыход переключён на HDMI";
+                            showToast("Аудиовыход переключён на HDMI");
                         } else if (act == "OTA_MENU") {
-                            otaChecked = false;
-                            needRestartAfterOta = false;
-                            otaStateText = "Проверка обновлений...";
+                            otaStep = 0;
+                            foundUpdateVer = "";
                             screen = 5;
                         } else if (act == "ABOUT_MENU") {
                             hwInfo = buildHardwareInfo();
                             hwIdx = 0; listCursorY = 0.0f; devClicks = 0; screen = 4;
-                        } else if (act == "TERM") system("xterm -fullscreen");
-                        else if (act == "RESTART_UI") running = false;
+                        } else if (act == "DEV_MENU") {
+                            devIdx = 0; listCursorY = 0.0f; screen = 6;
+                        }
                     }
                 }
                 else if (screen == 3) {
@@ -295,10 +321,8 @@ int main() {
                         if (isInstalled(market[mktIdx].checkBin)) {
                             std::string runCmd = market[mktIdx].checkBin + " " + market[mktIdx].runArgs + " &";
                             system(runCmd.c_str());
-                        } else {
-                            std::string instCmd = "xterm -fullscreen -fa 'Monospace' -fs 14 -e 'apt-get update && apt-get install -y " + market[mktIdx].pkg + "'";
-                            system(instCmd.c_str());
-                            statusNote = "Приложение «" + market[mktIdx].name + "» установлено";
+                        } else if (!isInstalling(market[mktIdx].pkg)) {
+                            installInBackground(market[mktIdx].pkg);
                         }
                     }
                 }
@@ -310,30 +334,53 @@ int main() {
                         listCursorY = setIdx * 72.0f;
                         screen = 2;
                     }
-                    // Секретная активация по 5 нажатиям на "Ядро ОС"
-                    if (isOk && hwInfo[hwIdx].first == "Ядро ОС" && !devMode) {
-                        devClicks++;
-                        if (devClicks >= 5) {
-                            devMode = true;
-                            system("touch /opt/tv-os/.devmode");
+                    if (isOk && hwIdx == (int)hwInfo.size() - 1) {
+                        if (!devMode) {
+                            devClicks++;
+                            if (devClicks >= 5) {
+                                devMode = true;
+                                system("touch /opt/tv-os/.devmode");
+                                showToast("Вы стали разработчиком!");
+                            }
+                        } else {
+                            showToast("Вы уже разработчик");
                         }
                     }
                 }
                 else if (screen == 5) {
                     if (isBack) {
-                        if (needRestartAfterOta) {
-                            running = false; // Перезапуск в новую скачанную версию
-                        } else {
+                        if (otaStep == 4) running = false;
+                        else {
                             listCursorY = setIdx * 72.0f;
                             screen = 2;
                         }
                     }
-                    if (isOk && otaChecked) {
-                        if (needRestartAfterOta) {
-                            running = false;
-                        } else {
-                            otaChecked = false;
-                            otaStateText = "Проверка обновлений...";
+                    if (isOk) {
+                        if (otaStep == 2) otaStep = 3;
+                        else if (otaStep == 4) running = false;
+                        else if (otaStep == 1) otaStep = 0;
+                    }
+                }
+                else if (screen == 6) {
+                    if (isDown && devIdx < (int)devItems.size() - 1) devIdx++;
+                    if (isUp && devIdx > 0) devIdx--;
+                    if (isBack) {
+                        settingsList = buildSettings();
+                        listCursorY = setIdx * 72.0f;
+                        screen = 2;
+                    }
+                    if (isOk) {
+                        std::string act = devItems[devIdx].action;
+                        if (act == "TERM") system("xterm -fullscreen");
+                        else if (act == "RESTART_UI") running = false;
+                        else if (act == "DISABLE_DEV") {
+                            devMode = false;
+                            system("rm -f /opt/tv-os/.devmode");
+                            settingsList = buildSettings();
+                            setIdx = 0;
+                            listCursorY = 0.0f;
+                            showToast("Режим разработчика отключён");
+                            screen = 2;
                         }
                     }
                 }
@@ -344,7 +391,7 @@ int main() {
             float target = (i == sel) ? 1.0f : 0.0f;
             apps[i].animScale += (target - apps[i].animScale) * 0.22f;
         }
-        int activeRow = (screen == 1) ? fileIdx : ((screen == 2) ? setIdx : ((screen == 3) ? mktIdx : hwIdx));
+        int activeRow = (screen == 1) ? fileIdx : ((screen == 2) ? setIdx : ((screen == 3) ? mktIdx : ((screen == 4) ? hwIdx : devIdx)));
         int rowStep = (screen == 1 || screen == 4) ? 56 : 72;
         listCursorY += (activeRow * (float)rowStep - listCursorY) * 0.25f;
 
@@ -443,7 +490,6 @@ int main() {
                 drawText(ren, fCard, settingsList[i].title, row.x + 22, row.y + 10, focused ? cTextInv : cText);
                 drawText(ren, fSub, settingsList[i].desc, row.x + 22, row.y + 36, focused ? cTextInv : cMuted);
             }
-            if (!statusNote.empty()) drawText(ren, fSub, statusNote, marginX, H - 82, cAccent);
             drawText(ren, fSub, "OK — выбрать • Назад — выход", marginX, H - 48, cMuted);
         }
         else if (screen == 3) {
@@ -458,6 +504,8 @@ int main() {
             for (int i = 0; i < (int)market.size(); i++) {
                 bool focused = (i == mktIdx);
                 bool inst = isInstalled(market[i].checkBin);
+                bool installing = isInstalling(market[i].pkg);
+
                 SDL_Rect row = { marginX, listY + i * 72, W - marginX * 2, rowH };
                 if (!focused) {
                     SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
@@ -466,11 +514,10 @@ int main() {
                 drawText(ren, fCard, market[i].name, row.x + 22, row.y + 10, focused ? cTextInv : cText);
                 drawText(ren, fSub, market[i].desc, row.x + 22, row.y + 36, focused ? cTextInv : cMuted);
 
-                std::string badge = inst ? "Открыть" : "Установить";
-                SDL_Color badgeCol = focused ? cTextInv : (inst ? cGreen : cAccent);
-                drawText(ren, fSub, badge, row.x + row.w - 130, row.y + 22, badgeCol);
+                std::string badge = installing ? "Установка..." : (inst ? "Открыть" : "Установить");
+                SDL_Color badgeCol = focused ? cTextInv : (installing ? cAmber : (inst ? cGreen : cAccent));
+                drawText(ren, fSub, badge, row.x + row.w - 140, row.y + 22, badgeCol);
             }
-            if (!statusNote.empty()) drawText(ren, fSub, statusNote, marginX, H - 82, cGreen);
             drawText(ren, fSub, "OK — установить / открыть • Назад — выход", marginX, H - 48, cMuted);
         }
         else if (screen == 4) {
@@ -497,7 +544,7 @@ int main() {
         else if (screen == 5) {
             drawText(ren, fHead, "Обновление ПО", marginX, 118, cText);
 
-            int boxW = 460, boxH = 150;
+            int boxW = 460, boxH = 175;
             SDL_Rect modal = { (W - boxW) / 2, (H - boxH) / 2, boxW, boxH };
             SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
             SDL_RenderFillRect(ren, &modal);
@@ -506,24 +553,74 @@ int main() {
             SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255);
             SDL_RenderFillRect(ren, &topAccent);
 
-            drawTextCentered(ren, fCard, otaStateText, W / 2, modal.y + 62, cText);
-            drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
+            if (otaStep == 0) {
+                drawTextCentered(ren, fCard, "Проверка обновлений...", W / 2, modal.y + 68, cText);
+                drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
+                SDL_RenderPresent(ren);
 
-            SDL_RenderPresent(ren);
-
-            if (!otaChecked) {
-                std::string oldV = getVersion();
-                system("/opt/tv-os/ota_update.sh");
-                std::string newV = getVersion();
-                if (oldV != newV) {
-                    otaStateText = "Обновлено до версии " + newV + " (OK — применить)";
-                    needRestartAfterOta = true;
-                } else {
-                    otaStateText = "Установлена последняя версия";
-                }
-                otaChecked = true;
+                system("/opt/tv-os/ota_check.sh");
+                foundUpdateVer = getAvailUpdate();
+                otaStep = foundUpdateVer.empty() ? 1 : 2;
+                continue;
             }
-            continue;
+            else if (otaStep == 1) {
+                drawTextCentered(ren, fCard, "Установлена последняя версия", W / 2, modal.y + 68, cText);
+            }
+            else if (otaStep == 2) {
+                drawTextCentered(ren, fCard, "Доступна версия " + foundUpdateVer, W / 2, modal.y + 38, cText);
+                SDL_Rect btn = { modal.x + (boxW - 210) / 2, modal.y + 92, 210, 44 };
+                SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+                SDL_RenderFillRect(ren, &btn);
+                drawTextCentered(ren, fCard, "Установить", W / 2, btn.y + 10, cTextInv);
+            }
+            else if (otaStep == 3) {
+                drawTextCentered(ren, fCard, "Загрузка обновления...", W / 2, modal.y + 68, cAccent);
+                drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
+                SDL_RenderPresent(ren);
+
+                system("/opt/tv-os/ota_update.sh");
+                otaStep = 4;
+                continue;
+            }
+            else if (otaStep == 4) {
+                drawTextCentered(ren, fCard, "Обновление готово к запуску", W / 2, modal.y + 38, cGreen);
+                SDL_Rect btn = { modal.x + (boxW - 230) / 2, modal.y + 92, 230, 44 };
+                SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+                SDL_RenderFillRect(ren, &btn);
+                drawTextCentered(ren, fCard, "Перезапустить", W / 2, btn.y + 10, cTextInv);
+            }
+
+            drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
+        }
+        else if (screen == 6) {
+            drawText(ren, fHead, "Для разработчиков", marginX, 118, cText);
+            drawText(ren, fSub, "Системные инструменты и отладка", marginX, 150, cAccent);
+
+            int listY = 192, rowH = 62;
+            SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
+            SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+            SDL_RenderFillRect(ren, &cursor);
+
+            for (int i = 0; i < (int)devItems.size(); i++) {
+                bool focused = (i == devIdx);
+                SDL_Rect row = { marginX, listY + i * 72, W - marginX * 2, rowH };
+                if (!focused) {
+                    SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
+                    SDL_RenderFillRect(ren, &row);
+                }
+                drawText(ren, fCard, devItems[i].title, row.x + 22, row.y + 10, focused ? cTextInv : cText);
+                drawText(ren, fSub, devItems[i].desc, row.x + 22, row.y + 36, focused ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "OK — выбрать • Назад — выход", marginX, H - 48, cMuted);
+        }
+
+        // Всплывающее Toast-уведомление внизу экрана (как в Android TV)
+        if (!toastMsg.empty() && SDL_GetTicks() < toastTimer) {
+            int tw = 340, th = 42;
+            SDL_Rect tbox = { (W - tw) / 2, H - 95, tw, th };
+            SDL_SetRenderDrawColor(ren, 34, 42, 54, 245);
+            SDL_RenderFillRect(ren, &tbox);
+            drawTextCentered(ren, fSub, toastMsg, W / 2, tbox.y + 12, cText);
         }
 
         SDL_RenderPresent(ren);
