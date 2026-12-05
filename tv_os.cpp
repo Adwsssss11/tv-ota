@@ -4,6 +4,7 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
 #include <ctime>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +37,7 @@ struct FileEntry {
     std::string name;
     fs::path path;
     bool isDir;
+    bool isStorageRoot;
 };
 
 void drawText(SDL_Renderer* r, TTF_Font* f, const std::string& t, int x, int y, SDL_Color c) {
@@ -59,7 +61,6 @@ void drawTextCentered(SDL_Renderer* r, TTF_Font* f, const std::string& t, int ce
     SDL_FreeSurface(s);
     SDL_DestroyTexture(tex);
 }
-
 std::string execCmd(const char* cmd) {
     char buffer[256];
     std::string result = "";
@@ -82,7 +83,7 @@ std::string getTime() {
 
 std::string getVersion() {
     std::ifstream f("/opt/tv-os/version.txt");
-    std::string v = "1.4";
+    std::string v = "1.3";
     if (f.is_open()) std::getline(f, v);
     return v;
 }
@@ -111,23 +112,50 @@ void installInBackground(const std::string& pkg) {
     system(cmd.c_str());
 }
 
-std::vector<FileEntry> scanDir(const fs::path& dir, const fs::path& root) {
+void mountUsbDrives() {
+    system("mkdir -p /media && for dev in /dev/sd[b-z][1-9]* /dev/nvme[1-9]n1p*; do [ -b \"$dev\" ] && mnt=\"/media/usb_$(basename $dev)\" && mkdir -p \"$mnt\" && mountpoint -q \"$mnt\" || mount \"$dev\" \"$mnt\" 2>/dev/null || true; done");
+}
+
+std::vector<FileEntry> getStorageRoots(const fs::path& internalRoot) {
+    mountUsbDrives();
+    std::vector<FileEntry> roots;
+    roots.push_back({ "[Накопитель] Внутренняя память", internalRoot, true, true });
+    if (fs::exists("/media")) {
+        for (const auto& e : fs::directory_iterator("/media")) {
+            if (e.is_directory()) {
+                std::string check = "mountpoint -q \"" + e.path().string() + "\"";
+                if (system(check.c_str()) == 0) {
+                    roots.push_back({ "[USB-флешка] " + e.path().filename().string(), e.path(), true, true });
+                }
+            }
+        }
+    }
+    return roots;
+}
+
+std::vector<FileEntry> scanDir(const fs::path& dir, const fs::path& activeRoot) {
     std::vector<FileEntry> res;
-    if (dir != root && dir.has_parent_path()) res.push_back({ "..", dir.parent_path(), true });
+    if (dir == activeRoot) {
+        res.push_back({ ".. (К выбору накопителей)", "", true, true });
+    } else if (dir.has_parent_path()) {
+        res.push_back({ "..", dir.parent_path(), true, false });
+    }
     if (fs::exists(dir)) {
         for (const auto& e : fs::directory_iterator(dir)) {
-            res.push_back({ e.path().filename().string(), e.path(), e.is_directory() });
+            res.push_back({ e.path().filename().string(), e.path(), e.is_directory(), false });
         }
     }
     return res;
 }
-
 int main() {
-    fs::path rootStorage = "/home/tvuser/storage";
-    fs::create_directories(rootStorage / "Movies");
-    fs::create_directories(rootStorage / "Music");
-    fs::create_directories(rootStorage / "Downloads");
-    fs::path currentDir = rootStorage;
+    fs::path internalStorage = "/home/tvuser/storage";
+    fs::create_directories(internalStorage / "Movies");
+    fs::create_directories(internalStorage / "Music");
+    fs::create_directories(internalStorage / "Downloads");
+
+    fs::path activeStorageRoot = "";
+    fs::path currentDir = "";
+    bool atDrivesList = true;
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "2");
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
@@ -146,16 +174,17 @@ int main() {
         { "Маркет",      "Каталог приложений",   "MARKET", { 28, 48, 66, 255 }, 1.0f },
         { "Медиаплеер",  "VLC • Видео и ТВ",     "vlc --fullscreen &", { 32, 37, 46, 255 }, 0.0f },
         { "Браузер",     "Chromium • Веб на ТВ", "chromium --no-sandbox --start-fullscreen --window-position=0,0 &", { 32, 37, 46, 255 }, 0.0f },
-        { "Файлы",       "Проводник и флешки",   "FILES", { 32, 37, 46, 255 }, 0.0f },
+        { "Файлы",       "Память и USB-флешки",  "FILES", { 32, 37, 46, 255 }, 0.0f },
         { "Настройки",   "Сеть, система, ТВ",    "SETTINGS", { 32, 37, 46, 255 }, 0.0f },
         { "Питание",     "Выключить ТВ",         "poweroff", { 52, 32, 36, 255 }, 0.0f }
     };
 
     std::vector<MarketApp> market = {
-        { "Kodi Media Center", "Медиацентр на весь экран", "kodi", "kodi", "--standalone" },
-        { "SMPlayer",          "Лёгкий видеоплеер для ТВ", "smplayer", "smplayer", "-fullscreen" },
-        { "VLC Media Player",  "Проигрыватель видео и IPTV", "vlc", "vlc", "--fullscreen" },
-        { "Chromium",          "Полноэкранный браузер", "chromium", "chromium", "--no-sandbox --start-fullscreen" }
+        { "Wine (Запуск .exe)",    "Слой совместимости для Windows-программ", "wine", "wine", "explorer" },
+        { "Waydroid (Запуск .apk)", "Среда для Android-приложений на ТВ", "waydroid", "waydroid", "show-full-ui" },
+        { "Kodi Media Center",     "Медиацентр на весь экран", "kodi", "kodi", "--standalone" },
+        { "SMPlayer",              "Лёгкий видеоплеер для ТВ", "smplayer", "smplayer", "-fullscreen" },
+        { "VLC Media Player",      "Проигрыватель видео и IPTV", "vlc", "vlc", "--fullscreen" }
     };
 
     bool devMode = fs::exists("/opt/tv-os/.devmode");
@@ -202,165 +231,20 @@ int main() {
     std::vector<SettingItem> settingsList = buildSettings();
     std::vector<std::pair<std::string, std::string>> hwInfo = buildHardwareInfo();
 
-    // 0: Главная, 1: Файлы, 2: Настройки, 3: Маркет, 4: Об устройстве, 5: Обновление ПО, 6: Для разработчиков
-    int screen = 0;
-    int sel = 0, fileIdx = 0, setIdx = 0, mktIdx = 0, hwIdx = 0, devIdx = 0;
+    int screen = 0, sel = 0, fileIdx = 0, setIdx = 0, mktIdx = 0, hwIdx = 0, devIdx = 0;
     float listCursorY = 0.0f;
-    std::vector<FileEntry> files = scanDir(currentDir, rootStorage);
-    std::string statusNote = "";
+    std::vector<FileEntry> files = getStorageRoots(internalStorage);
+
     Uint32 toastTimer = 0;
     std::string toastMsg = "";
-
     auto showToast = [&](const std::string& msg) {
         toastMsg = msg;
-        toastTimer = SDL_GetTicks() + 2500;
+        toastTimer = SDL_GetTicks() + 2600;
     };
 
     int otaStep = 0;
+    int otaBtnIdx = 0;
     std::string foundUpdateVer = "";
-    SDL_Color cBg      = { 12, 14, 18, 255 };
-    SDL_Color cCard    = { 24, 28, 35, 255 };
-    SDL_Color cFocus   = { 240, 243, 248, 255 };
-    SDL_Color cText    = { 238, 240, 245, 255 };
-    SDL_Color cTextInv = { 16, 18, 22, 255 };
-    SDL_Color cMuted   = { 128, 136, 152, 255 };
-    SDL_Color cAccent  = { 56, 152, 236, 255 };
-    SDL_Color cGreen   = { 46, 184, 114, 255 };
-    SDL_Color cAmber   = { 235, 168, 52, 255 };
-
-    bool running = true;
-    SDL_Event e;
-
-    while (running) {
-        while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = false;
-            if (e.type == SDL_KEYDOWN) {
-                SDL_Keycode k = e.key.keysym.sym;
-
-                bool isLeft  = (k == SDLK_LEFT);
-                bool isRight = (k == SDLK_RIGHT);
-                bool isUp    = (k == SDLK_UP || k == SDLK_PAGEUP);
-                bool isDown  = (k == SDLK_DOWN || k == SDLK_PAGEDOWN);
-                bool isOk    = (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT || k == SDLK_SPACE);
-                bool isBack  = (k == SDLK_ESCAPE || k == SDLK_BACKSPACE || k == SDLK_AC_BACK);
-                bool isHome  = (k == SDLK_HOME || k == SDLK_AC_HOME);
-
-                if (k == SDLK_VOLUMEUP)   { system("pactl set-sink-volume @DEFAULT_SINK@ +5%"); continue; }
-                if (k == SDLK_VOLUMEDOWN) { system("pactl set-sink-volume @DEFAULT_SINK@ -5%"); continue; }
-                if (k == SDLK_MUTE)       { system("pactl set-sink-mute @DEFAULT_SINK@ toggle"); continue; }
-                if (k == SDLK_POWER)      { system("poweroff"); continue; }
-                if (isHome)               { screen = 0; statusNote = ""; continue; }
-
-                if (screen == 0) {
-                    if (isRight && sel < (int)apps.size() - 1) sel++;
-                    if (isLeft && sel > 0) sel--;
-                    if (isOk) {
-                        statusNote = "";
-                        if (apps[sel].cmd == "MARKET") {
-                            mktIdx = 0; listCursorY = 0.0f; screen = 3;
-                        } else if (apps[sel].cmd == "FILES") {
-                            currentDir = rootStorage;
-                            files = scanDir(currentDir, rootStorage);
-                            fileIdx = 0; listCursorY = 0.0f; screen = 1;
-                        } else if (apps[sel].cmd == "SETTINGS") {
-                            settingsList = buildSettings();
-                            setIdx = 0; listCursorY = 0.0f; screen = 2;
-                        } else {
-                            system(apps[sel].cmd.c_str());
-                        }
-                    }
-                }
-                else if (screen == 1) {
-                    if (isDown && fileIdx < (int)files.size() - 1) fileIdx++;
-                    if (isUp && fileIdx > 0) fileIdx--;
-                    if (isBack) {
-                        if (currentDir != rootStorage) {
-                            currentDir = currentDir.parent_path();
-                            files = scanDir(currentDir, rootStorage);
-                            fileIdx = 0; listCursorY = 0.0f;
-                        } else screen = 0;
-                    }
-                    if (isOk && !files.empty()) {
-                        if (files[fileIdx].isDir) {
-                            currentDir = files[fileIdx].path;
-                            files = scanDir(currentDir, rootStorage);
-                            fileIdx = 0; listCursorY = 0.0f;
-                        } else {
-                            std::string cmd = "xdg-open \"" + files[fileIdx].path.string() + "\" &";
-                            system(cmd.c_str());
-                        }
-                    }
-                }
-                else if (screen == 2) {
-                    if (isDown && setIdx < (int)settingsList.size() - 1) setIdx++;
-                    if (isUp && setIdx > 0) setIdx--;
-                    if (isBack) { statusNote = ""; screen = 0; }
-                    if (isOk) {
-                        std::string act = settingsList[setIdx].action;
-                        if (act == "WIFI") system("xterm -fullscreen -e nmtui");
-                        else if (act == "HDMI_AUDIO") {
-                            system("pactl set-card-profile 0 output:hdmi-stereo 2>/dev/null || true");
-                            showToast("Аудиовыход переключён на HDMI");
-                        } else if (act == "OTA_MENU") {
-                            otaStep = 0;
-                            foundUpdateVer = "";
-                            screen = 5;
-                        } else if (act == "ABOUT_MENU") {
-                            hwInfo = buildHardwareInfo();
-                            hwIdx = 0; listCursorY = 0.0f; devClicks = 0; screen = 4;
-                        } else if (act == "DEV_MENU") {
-                            devIdx = 0; listCursorY = 0.0f; screen = 6;
-                        }
-                    }
-                }
-                else if (screen == 3) {
-                    if (isDown && mktIdx < (int)market.size() - 1) mktIdx++;
-                    if (isUp && mktIdx > 0) mktIdx--;
-                    if (isBack) { statusNote = ""; screen = 0; }
-                    if (isOk) {
-                        if (isInstalled(market[mktIdx].checkBin)) {
-                            std::string runCmd = market[mktIdx].checkBin + " " + market[mktIdx].runArgs + " &";
-                            system(runCmd.c_str());
-                        } else if (!isInstalling(market[mktIdx].pkg)) {
-                            installInBackground(market[mktIdx].pkg);
-                        }
-                    }
-                }
-                else if (screen == 4) {
-                    if (isDown && hwIdx < (int)hwInfo.size() - 1) hwIdx++;
-                    if (isUp && hwIdx > 0) hwIdx--;
-                    if (isBack) {
-                        settingsList = buildSettings();
-                        listCursorY = setIdx * 72.0f;
-                        screen = 2;
-                    }
-                    if (isOk && hwIdx == (int)hwInfo.size() - 1) {
-                        if (!devMode) {
-                            devClicks++;
-                            if (devClicks >= 5) {
-                                devMode = true;
-                                system("touch /opt/tv-os/.devmode");
-                                showToast("Вы стали разработчиком!");
-                            }
-                        } else {
-                            showToast("Вы уже разработчик");
-                        }
-                    }
-                }
-                else if (screen == 5) {
-                    if (isBack) {
-                        if (otaStep == 4) running = false;
-                        else {
-                            listCursorY = setIdx * 72.0f;
-                            screen = 2;
-                        }
-                    }
-                    if (isOk) {
-                        if (otaStep == 2) otaStep = 3;
-                        else if (otaStep == 4) running = false;
-                        else if (otaStep == 1) otaStep = 0;
-                    }
-                }
                 else if (screen == 6) {
                     if (isDown && devIdx < (int)devItems.size() - 1) devIdx++;
                     if (isUp && devIdx > 0) devIdx--;
@@ -377,8 +261,7 @@ int main() {
                             devMode = false;
                             system("rm -f /opt/tv-os/.devmode");
                             settingsList = buildSettings();
-                            setIdx = 0;
-                            listCursorY = 0.0f;
+                            setIdx = 0; listCursorY = 0.0f;
                             showToast("Режим разработчика отключён");
                             screen = 2;
                         }
@@ -451,7 +334,7 @@ int main() {
         }
         else if (screen == 1) {
             drawText(ren, fHead, "Файловый менеджер", marginX, 118, cText);
-            drawText(ren, fSub, currentDir.string(), marginX, 150, cMuted);
+            drawText(ren, fSub, atDrivesList ? "Выберите накопитель (поддерживаются .exe и .apk)" : currentDir.string(), marginX, 150, cMuted);
 
             int listY = 192, rowH = 48;
             if (!files.empty()) {
@@ -466,10 +349,10 @@ int main() {
                     SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
                     SDL_RenderFillRect(ren, &row);
                 }
-                std::string label = (files[i].isDir ? "[Папка]  " : "") + files[i].name;
-                drawText(ren, fCard, label, row.x + 22, row.y + 12, focused ? cTextInv : cText);
+                std::string prefix = (!atDrivesList && files[i].isDir && !files[i].isStorageRoot && files[i].name != "..") ? "[Папка]  " : "";
+                drawText(ren, fCard, prefix + files[i].name, row.x + 22, row.y + 12, focused ? cTextInv : cText);
             }
-            drawText(ren, fSub, "OK — открыть • Назад — выход", marginX, H - 48, cMuted);
+            drawText(ren, fSub, "OK — открыть / запустить • Назад — выход", marginX, H - 48, cMuted);
         }
         else if (screen == 2) {
             drawText(ren, fHead, "Настройки", marginX, 118, cText);
@@ -494,7 +377,7 @@ int main() {
         }
         else if (screen == 3) {
             drawText(ren, fHead, "Маркет приложений", marginX, 118, cText);
-            drawText(ren, fSub, "Установка программ для телевизора в один клик", marginX, 150, cMuted);
+            drawText(ren, fSub, "Установка программ и сред запуска для телевизора", marginX, 150, cMuted);
 
             int listY = 192, rowH = 62;
             SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
@@ -544,7 +427,7 @@ int main() {
         else if (screen == 5) {
             drawText(ren, fHead, "Обновление ПО", marginX, 118, cText);
 
-            int boxW = 460, boxH = 175;
+            int boxW = 480, boxH = 180;
             SDL_Rect modal = { (W - boxW) / 2, (H - boxH) / 2, boxW, boxH };
             SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
             SDL_RenderFillRect(ren, &modal);
@@ -567,11 +450,20 @@ int main() {
                 drawTextCentered(ren, fCard, "Установлена последняя версия", W / 2, modal.y + 68, cText);
             }
             else if (otaStep == 2) {
-                drawTextCentered(ren, fCard, "Доступна версия " + foundUpdateVer, W / 2, modal.y + 38, cText);
-                SDL_Rect btn = { modal.x + (boxW - 210) / 2, modal.y + 92, 210, 44 };
-                SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
-                SDL_RenderFillRect(ren, &btn);
-                drawTextCentered(ren, fCard, "Установить", W / 2, btn.y + 10, cTextInv);
+                drawTextCentered(ren, fCard, "Доступна версия " + foundUpdateVer, W / 2, modal.y + 36, cText);
+
+                int btnW = 180, btnH = 44, gap = 24;
+                int startX = modal.x + (boxW - (btnW * 2 + gap)) / 2;
+
+                SDL_Rect btnDl = { startX, modal.y + 96, btnW, btnH };
+                SDL_SetRenderDrawColor(ren, otaBtnIdx == 0 ? cFocus.r : 36, otaBtnIdx == 0 ? cFocus.g : 42, otaBtnIdx == 0 ? cFocus.b : 52, 255);
+                SDL_RenderFillRect(ren, &btnDl);
+                drawTextCentered(ren, fCard, "Скачать", btnDl.x + btnW / 2, btnDl.y + 10, otaBtnIdx == 0 ? cTextInv : cText);
+
+                SDL_Rect btnCan = { startX + btnW + gap, modal.y + 96, btnW, btnH };
+                SDL_SetRenderDrawColor(ren, otaBtnIdx == 1 ? cFocus.r : 36, otaBtnIdx == 1 ? cFocus.g : 42, otaBtnIdx == 1 ? cFocus.b : 52, 255);
+                SDL_RenderFillRect(ren, &btnCan);
+                drawTextCentered(ren, fCard, "Отменить", btnCan.x + btnW / 2, btnCan.y + 10, otaBtnIdx == 1 ? cTextInv : cText);
             }
             else if (otaStep == 3) {
                 drawTextCentered(ren, fCard, "Загрузка обновления...", W / 2, modal.y + 68, cAccent);
@@ -614,9 +506,8 @@ int main() {
             drawText(ren, fSub, "OK — выбрать • Назад — выход", marginX, H - 48, cMuted);
         }
 
-        // Всплывающее Toast-уведомление внизу экрана (как в Android TV)
         if (!toastMsg.empty() && SDL_GetTicks() < toastTimer) {
-            int tw = 340, th = 42;
+            int tw = 420, th = 42;
             SDL_Rect tbox = { (W - tw) / 2, H - 95, tw, th };
             SDL_SetRenderDrawColor(ren, 34, 42, 54, 245);
             SDL_RenderFillRect(ren, &tbox);
