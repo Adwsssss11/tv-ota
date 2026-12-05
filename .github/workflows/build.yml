@@ -3,8 +3,7 @@ name: Build MyTV OTA
 on:
   push:
     paths:
-      - '*.cpp'
-      - '*.h'
+      - 'tv_os.cpp'
       - 'version.txt'
 
 jobs:
@@ -14,8 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Ставим компилятор и SDL2
         run: sudo apt-get update && sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev
-      - name: Компилируем все модули MyTV
-        run: g++ -O3 -s -std=c++17 *.cpp -o tv_os -lSDL2 -lSDL2_ttf
+      - name: Компилируем tv_os
+        run: g++ -O3 -s -std=c++17 tv_os.cpp -o tv_os -lSDL2 -lSDL2_ttf
       - name: Выкладываем прошивку в Release
         uses: softprops/action-gh-release@v2
         with:
