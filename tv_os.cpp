@@ -629,7 +629,7 @@ int main() {
         }
         else if (screen == 6) {
             drawText(ren, fHead, "Для разработчиков", marginX, 118, cText);
-            , "Системные инструменты и отладка", marginX, 150, cAccent);
+            drawText(ren, fSub, "Системные инструменты и отладка", marginX, 150, cAccent);
             int listY = 184, rowH = 54;
             SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
             SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
