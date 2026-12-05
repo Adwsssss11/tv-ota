@@ -3,7 +3,7 @@ set -e
 
 apt-get update -qq && apt-get install -y -qq ca-certificates
 
-cat << 'EOF' > /opt/tv-os/ota_check.sh
+cat << 'EOF'> /opt/tv-os/ota_check.sh
 #!/bin/bash
 H="https://github.com"
 P="/Adwsssss11/tv-ota/releases/download/latest"
@@ -20,7 +20,7 @@ fi
 EOF
 chmod +x /opt/tv-os/ota_check.sh
 
-cat << 'EOF' > /opt/tv-os/ota_update.sh
+cat << 'EOF'> /opt/tv-os/ota_update.sh
 #!/bin/bash
 H="https://github.com"
 P="/Adwsssss11/tv-ota/releases/download/latest"
