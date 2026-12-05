@@ -443,7 +443,6 @@ int main() {
         }
 
         SDL_RenderPresent(ren);
-    }
 
     TTF_CloseFont(fLogo); TTF_CloseFont(fHead); TTF_CloseFont(fCard); TTF_CloseFont(fSub);
     SDL_DestroyRenderer(ren); SDL_DestroyWindow(win);
