@@ -477,6 +477,109 @@ int main() {
                     }
                 }
             }
+        for (int i = 0; i < (int)apps.size(); i++) apps[i].animScale += (((i == sel) ? 1.0f : 0.0f) - apps[i].animScale) * 0.22f;
+        int activeRow = (screen == 1) ? fileIdx : ((screen == 2) ? setIdx : ((screen == 3) ? mktIdx : ((screen == 4) ? hwIdx : ((screen == 6) ? devIdx : ((screen == 7) ? wifiIdx : btIdx)))));
+        int rowStep = (screen == 1 || screen == 4) ? 56 : 64;
+        listCursorY += (activeRow * (float)rowStep - listCursorY) * 0.25f;
+
+        int W, H;
+        SDL_GetRendererOutputSize(ren, &W, &H);
+        int marginX = W / 18;
+
+        SDL_SetRenderDrawColor(ren, cBg.r, cBg.g, cBg.b, 255);
+        SDL_RenderClear(ren);
+
+        drawText(ren, fLogo, "MyTV", marginX, 44, cText);
+        drawText(ren, fHead, getTime(), W - marginX - 68, 48, cMuted);
+
+        std::string availUpd = getAvailUpdate();
+        if (!availUpd.empty()) {
+            SDL_Rect notifBox = { W - marginX - 340, 42, 245, 34 };
+            SDL_SetRenderDrawColor(ren, 34, 48, 68, 255);
+            SDL_RenderFillRect(ren, &notifBox);
+            drawText(ren, fSub, "Доступно обновление " + availUpd, notifBox.x + 14, notifBox.y + 8, cAccent);
+        }
+
+        if (screen == 0) {
+            drawText(ren, fSub, "ПРИЛОЖЕНИЯ", marginX, 132, cMuted);
+            int gap = 18, cardW = (W - marginX * 2 - 5 * gap) / 6, cardH = (int)(cardW * 0.95f), baseY = 172;
+            for (int i = 0; i < (int)apps.size(); i++) {
+                float s = apps[i].animScale;
+                int expand = (int)(s * 9.0f), x = marginX + i * (cardW + gap) - expand, y = baseY - expand, w = cardW + expand * 2, h = cardH + expand * 2;
+                SDL_Rect rect = { x, y, w, h };
+                SDL_SetRenderDrawColor(ren, (Uint8)(apps[i].baseColor.r + (cFocus.r - apps[i].baseColor.r) * s), (Uint8)(apps[i].baseColor.g + (cFocus.g - apps[i].baseColor.g) * s), (Uint8)(apps[i].baseColor.b + (cFocus.b - apps[i].baseColor.b) * s), 255);
+                SDL_RenderFillRect(ren, &rect);
+                if (s > 0.1f) { SDL_Rect bar = { x, y, w, 4 }; SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &bar); }
+                bool isBright = (s > 0.5f);
+                drawText(ren, fCard, apps[i].title, x + 16, y + h - 62, isBright ? cTextInv : cText);
+                drawText(ren, fSub, apps[i].sub, x + 16, y + h - 34, isBright ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "Пульт: Стрелки • OK • Назад • Домой", marginX, H - 48, cMuted);
+        }
+        else if (screen == 1) {
+            drawText(ren, fHead, atDrivesList ? "Этот компьютер" : "Файловый менеджер", marginX, 118, cText);
+            drawText(ren, fSub, atDrivesList ? "Устройства и диски (поддержка .exe и .apk)" : currentDir.string(), marginX, 150, cMuted);
+            int listY = 192, rowH = 48;
+            if (!files.empty()) { SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cursor); }
+            for (int i = 0; i < (int)files.size() && i < 8; i++) {
+                bool foc = (i == fileIdx);
+                SDL_Rect row = { marginX, listY + i * 56, W - marginX * 2, rowH };
+                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                std::string prefix = (!atDrivesList && files[i].isDir && !files[i].isStorageRoot && files[i].name != "..") ? "[Папка]  " : "";
+                drawText(ren, fCard, prefix + files[i].name, row.x + 22, row.y + 12, foc ? cTextInv : cText);
+                if (!files[i].sizeInfo.empty()) drawText(ren, fSub, files[i].sizeInfo, row.x + row.w - 230, row.y + 15, foc ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "OK — открыть / запустить • Назад — выход", marginX, H - 48, cMuted);
+        }
+        else if (screen == 2) {
+            drawText(ren, fHead, "Настройки", marginX, 118, cText);
+            drawText(ren, fSub, "Параметры системы и телевизора", marginX, 150, cMuted);
+            int listY = 184, rowH = 54;
+            SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
+            SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+            SDL_RenderFillRect(ren, &cursor);
+            for (int i = 0; i < (int)settingsList.size(); i++) {
+                bool foc = (i == setIdx);
+                SDL_Rect row = { marginX, listY + i * 64, W - marginX * 2, rowH };
+                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                drawText(ren, fCard, settingsList[i].title, row.x + 22, row.y + 7, foc ? cTextInv : cText);
+                drawText(ren, fSub, settingsList[i].desc, row.x + 22, row.y + 31, foc ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "OK — выбрать • Назад — выход", marginX, H - 48, cMuted);
+        }
+        else if (screen == 3) {
+            drawText(ren, fHead, "Маркет приложений", marginX, 118, cText);
+            drawText(ren, fSub, "Установка программ и сред запуска для телевизора", marginX, 150, cMuted);
+            int listY = 184, rowH = 54;
+            SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
+            SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+            SDL_RenderFillRect(ren, &cursor);
+            for (int i = 0; i < (int)market.size(); i++) {
+                bool foc = (i == mktIdx), inst = isInstalled(market[i].checkBin), installing = isInstalling(market[i].pkg);
+                SDL_Rect row = { marginX, listY + i * 64, W - marginX * 2, rowH };
+                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                drawText(ren, fCard, market[i].name, row.x + 22, row.y + 7, foc ? cTextInv : cText);
+                drawText(ren, fSub, market[i].desc, row.x + 22, row.y + 31, foc ? cTextInv : cMuted);
+                std::string badge = installing ? "Установка..." : (inst ? "Открыть" : "Установить");
+                drawText(ren, fSub, badge, row.x + row.w - 140, row.y + 18, foc ? cTextInv : (installing ? cAmber : (inst ? cGreen : cAccent)));
+            }
+            drawText(ren, fSub, "OK — установить / открыть • Назад — выход", marginX, H - 48, cMuted);
+        }
+        else if (screen == 4) {
+            drawText(ren, fHead, "Об устройстве", marginX, 118, cText);
+            drawText(ren, fSub, "Сведения об оборудовании и системе", marginX, 150, cMuted);
+            int listY = 192, rowH = 48;
+            SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
+            SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+            SDL_RenderFillRect(ren, &cursor);
+            for (int i = 0; i < (int)hwInfo.size(); i++) {
+                bool foc = (i == hwIdx);
+                SDL_Rect row = { marginX, listY + i * 56, W - marginX * 2, rowH };
+                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                drawText(ren, fCard, hwInfo[i].first, row.x + 22, row.y + 12, foc ? cTextInv : cText);
+                drawText(ren, fSub, hwInfo[i].second, row.x + row.w / 2, row.y + 15, foc ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "Назад — выход", marginX, H - 48, cMuted);
         }
         else if (screen == 5) {
             drawText(ren, fHead, "Обновление ПО", marginX, 118, cText);
@@ -526,7 +629,7 @@ int main() {
         }
         else if (screen == 6) {
             drawText(ren, fHead, "Для разработчиков", marginX, 118, cText);
-            drawText(ren, fSub, "Системные инструменты и отладка", marginX, 150, cAccent);
+            , "Системные инструменты и отладка", marginX, 150, cAccent);
             int listY = 184, rowH = 54;
             SDL_Rect cursor = { marginX, listY + (int)listCursorY, W - marginX * 2, rowH };
             SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
