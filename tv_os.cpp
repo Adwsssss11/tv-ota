@@ -508,10 +508,18 @@ int main() {
                         } else if (act == "RESTART_UI") {
                             running = false;
                         } else if (act == "KERNEL_PANIC") {
-                            showToast("Инициализация Kernel Panic...");
+                            // Рисуем красивый экран критического сбоя перед настоящей паникой ядра
+                            SDL_SetRenderDrawColor(ren, 110, 16, 24, 255);
+                            SDL_RenderClear(ren);
+                            drawText(ren, fLogo, ":(  KERNEL PANIC", marginX, 120, cText);
+                            drawText(ren, fHead, "Критическая ошибка ядра Linux (sysrq-trigger)", marginX, 185, cText);
+                            drawText(ren, fSub, "Код остановки: 0x000000EF (CRITICAL_PROCESS_DIED)", marginX, 240, { 255, 200, 200, 255 });
+                            drawText(ren, fSub, "Синхронизация дисков и остановка системы...", marginX, 275, { 255, 200, 200, 255 });
                             SDL_RenderPresent(ren);
-                            SDL_Delay(400);
-                            system("(sync; dmesg -n 8; echo 1 > /proc/sys/kernel/sysrq; pkill -9 Xorg; sleep 0.2; echo c > /proc/sysrq-trigger) &");
+                            SDL_Delay(1500);
+
+                            // Останавливаем Plymouth, запрещаем автоперезагрузку (panic=0) и роняем ядро в консоль
+                            system("(sync; plymouth quit 2>/dev/null || true; dmesg -n 8; sysctl -w kernel.panic=0 >/dev/null; echo 1 > /proc/sys/kernel/sysrq; pkill -9 Xorg; sleep 0.2; echo c > /proc/sysrq-trigger) &");
                         } else if (act == "DISABLE_DEV") {
                             devMode = false;
                             system("rm -f /opt/tv-os/.devmode");
