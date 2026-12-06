@@ -361,62 +361,23 @@ int main() {
                     continue;
                 }
 
-                if (screen == 0) {
-                    if (isRight && sel < (int)apps.size() - 1) sel++;
-                    if (isLeft && sel > 0) sel--;
-                    if (isOk) {
-                        if (apps[sel].cmd == "MARKET") { mktIdx = 0; screen = 3; }
-                        else if (apps[sel].cmd == "FILES") { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; screen = 1; }
-                        else if (apps[sel].cmd == "SETTINGS") { settingsList = buildSettings(); setIdx = 0; screen = 2; }
-                        else { int r = system(apps[sel].cmd.c_str()); (void)r; }
-                    }
-                } else if (screen == 1) {
-                    if (isDown && fileIdx < (int)files.size() - 1) fileIdx++;
-                    if (isUp && fileIdx > 0) fileIdx--;
-                    if (isBack) {
-                        if (atDrivesList) screen = 0;
-                        else if (currentDir == activeStorageRoot) { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; }
-                        else { currentDir = currentDir.parent_path(); files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
-                    }
-                    if (isOk && !files.empty()) {
-                        if (atDrivesList) { activeStorageRoot = files[fileIdx].path; currentDir = activeStorageRoot; atDrivesList = false; files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
-                        else if (files[fileIdx].isStorageRoot) { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; }
-                        else if (files[fileIdx].isDir) { currentDir = files[fileIdx].path; files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
-                        else {
-                            std::string ext = files[fileIdx].path.extension().string();
-                            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                            std::string fpath = files[fileIdx].path.string();
-                            if (ext == ".exe") {
-                                if (isInstalled("wine")) { showToast("Запуск Windows-программы..."); int r = system(("wine \"" + fpath + "\" &").c_str()); (void)r; }
-                                else showToast("Установите Wine из Маркета для запуска .exe");
-                            } else if (ext == ".apk") {
-                                if (isInstalled("waydroid")) { showToast("Установка и запуск Android-приложения..."); int r = system(("(waydroid app install \"" + fpath + "\" && waydroid show-full-ui) &").c_str()); (void)r; }
-                                else showToast("Установите Waydroid из Маркета для запуска .apk");
-                            } else { int r = system(("xdg-open \"" + fpath + "\" &").c_str()); (void)r; }
-                        }
-                    }
-                } else if (screen == 2) {
-                    if (isDown && setIdx < (int)settingsList.size() - 1) setIdx++;
-                    if (isUp && setIdx > 0) setIdx--;
-                    if (isBack) screen = 0;
-                    if (isOk) {
-                        std::string act = settingsList[setIdx].action;
-                        if (act == "WIFI_GUI") { showToast("Поиск Wi-Fi сетей..."); SDL_RenderPresent(ren); wifiList = scanWifiNetworks(); wifiIdx = 0; screen = 7; }
-                        else if (act == "BT_GUI") {
-                            if (!hasBluetoothHardware()) showToast("Адаптер Bluetooth не найден на устройстве");
-                            else { showToast("Поиск Bluetooth-устройств..."); SDL_RenderPresent(ren); btList = scanBluetoothDevices(); btIdx = 0; screen = 8; }
-                        } else if (act == "NIGHT_LIGHT") {
-                            nightLight = !nightLight;
-                            int r = system(nightLight ? "touch /opt/tv-os/.nightlight" : "rm -f /opt/tv-os/.nightlight"); (void)r;
-                            settingsList = buildSettings();
-                            showToast(nightLight ? "Ночной экран включён" : "Ночной экран отключён");
-                        } else if (act == "SYS_MON") { statusTimer = 0; screen = 9; }
-                        else if (act == "OPEN_OSK") { oskMode = 1; oskTitle = "Поиск в браузере (введите запрос):"; oskBuffer = ""; oskRow = 0; oskCol = 0; oskActive = true; }
-                        else if (act == "HDMI_AUDIO") { int r = system("pactl set-card-profile 0 output:hdmi-stereo 2>/dev/null || true"); (void)r; showToast("Аудиовыход переключён на HDMI"); }
-                        else if (act == "SLEEP_TIMER") {
-                            sleepMinutes = (sleepMinutes == 0) ? 15 : ((sleepMinutes == 15) ? 30 : ((sleepMinutes == 30) ? 60 : 0));
-                            sleepDeadline = SDL_GetTicks() + (Uint32)(sleepMinutes * 60 * 1000); settingsList = buildSettings();
-                            showToast(sleepMinutes == 0 ? "Таймер сна отключён" : "Таймер сна: " + std::to_string(sleepMinutes) + " мин.");
+        if (screen == 0) {
+            drawText(ren, fSub, "ПРИЛОЖЕНИЯ", marginX, 132, cMuted);
+            int gap = 18, cardW = (W - marginX * 2 - 5 * gap) / 6, cardH = (int)(cardW * 0.95f), baseY = 172;
+            for (int i = 0; i < (int)apps.size(); i++) {
+                float s = apps[i].animScale; int exp = (int)(s * 9.0f), x = marginX + i * (cardW + gap) - exp, y = baseY - exp, w = cardW + exp * 2, h = cardH + exp * 2;
+                SDL_Rect rect = { x, y, w, h };
+                SDL_SetRenderDrawColor(ren, (Uint8)(apps[i].baseColor.r + (cFocus.r - apps[i].baseColor.r) * s), (Uint8)(apps[i].baseColor.g + (cFocus.g - apps[i].baseColor.g) * s), (Uint8)(apps[i].baseColor.b + (cFocus.b - apps[i].baseColor.b) * s), 255);
+                SDL_RenderFillRect(ren, &rect);
+                if (s > 0.1f) { SDL_Rect bar = { x, y, w, 4 }; SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &bar); }
+                drawText(ren, fCard, apps[i].title, x + 16, y + h - 62, (s > 0.5f) ? cTextInv : cText);
+                drawText(ren, fSub, apps[i].sub, x + 16, y + h - 34, (s > 0.5f) ? cTextInv : cMuted);
+            }
+            drawText(ren, fSub, "Пульт: Стрелки • OK • Назад • Домой", marginX, H - 48, cMuted);
+        } else if (screen == 1) {
+            drawText(ren, fHead, atDrivesList ? "Этот компьютер" : "Файловый менеджер", marginX, 118, cText);
+            drawText(ren, fSub, atDrivesList ? "Устройства и диски (поддержка .exe и .apk)" : currentDir.string(), marginX, 150, cMuted);
+            int vis = 8, start = (fileIdx >= vis) ? (fileIdx - vis + 1) : 0;
             if (!files.empty()) { SDL_Rect cur = { marginX, 192 + (fileIdx - start) * 56, W - marginX * 2, 48 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur); }
             for (int i = start; i < (int)files.size() && i < start + vis; i++) {
                 bool foc = (i == fileIdx); SDL_Rect row = { marginX, 192 + (i - start) * 56, W - marginX * 2, 48 };
