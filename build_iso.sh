@@ -11,6 +11,7 @@ lb config \
   --architecture amd64 \
   --distribution bookworm \
   --security false \
+  --apt-indices false \
   --mirror-bootstrap "$MIRROR" \
   --mirror-chroot "$MIRROR" \
   --mirror-binary "$MIRROR" \
