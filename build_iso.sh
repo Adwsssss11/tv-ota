@@ -10,6 +10,8 @@ lb config \
   --mode debian \
   --architecture amd64 \
   --distribution bookworm \
+  --linux-flavours "amd64" \
+  --linux-packages "linux-image" \
   --security false \
   --apt-indices false \
   --mirror-bootstrap "$MIRROR" \
