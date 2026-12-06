@@ -38,6 +38,7 @@ void drawTextCentered(SDL_Renderer* r, TTF_Font* f, const std::string& t, int cx
     SDL_RenderCopy(r, tex, nullptr, &dst);
     SDL_FreeSurface(s); SDL_DestroyTexture(tex);
 }
+
 std::string execCmd(const char* cmd) {
     char buf[256]; std::string res = "";
     FILE* p = popen(cmd, "r");
@@ -73,7 +74,6 @@ int getOtaPercent() {
     if (f.is_open()) f >> p;
     return std::clamp(p, 0, 100);
 }
-
 std::string getStatusBarText() {
     std::string wifi = execCmd("nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | grep '^yes:' | cut -d':' -f2");
     std::string bat = execCmd("cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n1");
@@ -129,6 +129,7 @@ std::vector<BtDevice> scanBluetoothDevices() {
     }
     return list;
 }
+
 std::string getDiskSpaceInfo(const std::string& path) {
     return execCmd(("df -h \"" + path + "\" 2>/dev/null | awk 'NR==2 {print \"Свободно \" $4 \" из \" $2}'").c_str());
 }
@@ -158,7 +159,6 @@ std::vector<FileEntry> scanDir(const fs::path& dir, const fs::path& activeRoot) 
     }
     return res;
 }
-
 int main() {
     int muteBeep = system("rmmod pcspkr 2>/dev/null || true; plymouth quit 2>/dev/null || true"); (void)muteBeep;
     fs::path internalStorage = "/home/tvuser/storage";
@@ -180,6 +180,7 @@ int main() {
     const char* fpMono = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
     TTF_Font *fLogo = TTF_OpenFont(fp, 28), *fHead = TTF_OpenFont(fp, 22), *fCard = TTF_OpenFont(fp, 19), *fSub = TTF_OpenFont(fp, 14);
     TTF_Font *fTerm = TTF_OpenFont(fs::exists(fpMono) ? fpMono : fp, 15);
+
     std::vector<AppTile> apps = {
         { "Маркет", "Каталог приложений", "MARKET", { 28, 48, 66, 255 }, 1.0f },
         { "Медиаплеер", "VLC • Видео и ТВ", "vlc --fullscreen &", { 32, 37, 46, 255 }, 0.0f },
@@ -244,7 +245,6 @@ int main() {
             { "Версия сборки", getVersion() }
         };
     };
-
     std::vector<SettingItem> settingsList = buildSettings(), devItems = buildDevItems();
     std::vector<std::pair<std::string, std::string>> hwInfo = buildHardwareInfo();
     int screen = 0, sel = 0, fileIdx = 0, setIdx = 0, mktIdx = 0, hwIdx = 0, devIdx = 0, wifiIdx = 0, btIdx = 0;
@@ -288,6 +288,7 @@ int main() {
     SDL_Color cBg = { 12, 14, 18, 255 }, cCard = { 24, 28, 35, 255 }, cFocus = { 240, 243, 248, 255 };
     SDL_Color cText = { 238, 240, 245, 255 }, cTextInv = { 16, 18, 22, 255 }, cMuted = { 128, 136, 152, 255 };
     SDL_Color cAccent = { 56, 152, 236, 255 }, cGreen = { 46, 184, 114, 255 }, cAmber = { 235, 168, 52, 255 };
+
     bool running = true; SDL_Event e;
     while (running) {
         if (sleepMinutes > 0 && SDL_GetTicks() >= sleepDeadline) { int r = system("poweroff"); (void)r; }
@@ -321,7 +322,6 @@ int main() {
                 if (k == SDLK_MUTE) { int r = system("pactl set-sink-mute @DEFAULT_SINK@ toggle"); (void)r; continue; }
                 if (k == SDLK_POWER) { int r = system("poweroff"); (void)r; continue; }
                 if (isHome) { oskActive = false; screen = 0; continue; }
-
                 if (oskActive) {
                     if (isRight && oskCol < (int)oskKeys[oskRow].size() - 1) oskCol++;
                     if (isLeft && oskCol > 0) oskCol--;
@@ -361,6 +361,155 @@ int main() {
                     continue;
                 }
 
+                if (screen == 0) {
+                    if (isRight && sel < (int)apps.size() - 1) sel++;
+                    if (isLeft && sel > 0) sel--;
+                    if (isOk) {
+                        if (apps[sel].cmd == "MARKET") { mktIdx = 0; screen = 3; }
+                        else if (apps[sel].cmd == "FILES") { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; screen = 1; }
+                        else if (apps[sel].cmd == "SETTINGS") { settingsList = buildSettings(); setIdx = 0; screen = 2; }
+                        else { int r = system(apps[sel].cmd.c_str()); (void)r; }
+                    }
+                } else if (screen == 1) {
+                    if (isDown && fileIdx < (int)files.size() - 1) fileIdx++;
+                    if (isUp && fileIdx > 0) fileIdx--;
+                    if (isBack) {
+                        if (atDrivesList) screen = 0;
+                        else if (currentDir == activeStorageRoot) { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; }
+                        else { currentDir = currentDir.parent_path(); files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
+                    }
+                    if (isOk && !files.empty()) {
+                        if (atDrivesList) { activeStorageRoot = files[fileIdx].path; currentDir = activeStorageRoot; atDrivesList = false; files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
+                        else if (files[fileIdx].isStorageRoot) { atDrivesList = true; files = getStorageRoots(internalStorage); fileIdx = 0; }
+                        else if (files[fileIdx].isDir) { currentDir = files[fileIdx].path; files = scanDir(currentDir, activeStorageRoot); fileIdx = 0; }
+                        else {
+                            std::string ext = files[fileIdx].path.extension().string();
+                            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+                            std::string fpath = files[fileIdx].path.string();
+                            if (ext == ".exe") {
+                                if (isInstalled("wine")) { showToast("Запуск Windows-программы..."); int r = system(("wine \"" + fpath + "\" &").c_str()); (void)r; }
+                                else showToast("Установите Wine из Маркета для запуска .exe");
+                            } else if (ext == ".apk") {
+                                if (isInstalled("waydroid")) { showToast("Установка и запуск Android-приложения..."); int r = system(("(waydroid app install \"" + fpath + "\" && waydroid show-full-ui) &").c_str()); (void)r; }
+                                else showToast("Установите Waydroid из Маркета для запуска .apk");
+                            } else { int r = system(("xdg-open \"" + fpath + "\" &").c_str()); (void)r; }
+                        }
+                    }
+                } else if (screen == 2) {
+                    if (isDown && setIdx < (int)settingsList.size() - 1) setIdx++;
+                    if (isUp && setIdx > 0) setIdx--;
+                    if (isBack) screen = 0;
+                    if (isOk) {
+                        std::string act = settingsList[setIdx].action;
+                        if (act == "WIFI_GUI") { showToast("Поиск Wi-Fi сетей..."); SDL_RenderPresent(ren); wifiList = scanWifiNetworks(); wifiIdx = 0; screen = 7; }
+                        else if (act == "BT_GUI") {
+                            if (!hasBluetoothHardware()) showToast("Адаптер Bluetooth не найден на устройстве");
+                            else { showToast("Поиск Bluetooth-устройств..."); SDL_RenderPresent(ren); btList = scanBluetoothDevices(); btIdx = 0; screen = 8; }
+                        } else if (act == "NIGHT_LIGHT") {
+                            nightLight = !nightLight;
+                            int r = system(nightLight ? "touch /opt/tv-os/.nightlight" : "rm -f /opt/tv-os/.nightlight"); (void)r;
+                            settingsList = buildSettings();
+                            showToast(nightLight ? "Ночной экран включён" : "Ночной экран отключён");
+                        } else if (act == "SYS_MON") { statusTimer = 0; screen = 9; }
+                        else if (act == "OPEN_OSK") { oskMode = 1; oskTitle = "Поиск в браузере (введите запрос):"; oskBuffer = ""; oskRow = 0; oskCol = 0; oskActive = true; }
+                        else if (act == "HDMI_AUDIO") { int r = system("pactl set-card-profile 0 output:hdmi-stereo 2>/dev/null || true"); (void)r; showToast("Аудиовыход переключён на HDMI"); }
+                        else if (act == "SLEEP_TIMER") {
+                            sleepMinutes = (sleepMinutes == 0) ? 15 : ((sleepMinutes == 15) ? 30 : ((sleepMinutes == 30) ? 60 : 0));
+                            sleepDeadline = SDL_GetTicks() + (Uint32)(sleepMinutes * 60 * 1000); settingsList = buildSettings();
+                            showToast(sleepMinutes == 0 ? "Таймер сна отключён" : "Таймер сна: " + std::to_string(sleepMinutes) + " мин.");
+                        } else if (act == "CLEAN_RAM") { int r = system("sync && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true"); (void)r; showToast("Кэш очищен, память освобождена"); }
+                        else if (act == "OTA_MENU") { otaStep = 0; otaBtnIdx = 0; otaPct = 0; foundUpdateVer = ""; screen = 5; }
+                        else if (act == "ABOUT_MENU") { hwInfo = buildHardwareInfo(); hwIdx = 0; devClicks = 0; screen = 4; }
+                        else if (act == "DEV_MENU") { devItems = buildDevItems(); devIdx = 0; screen = 6; }
+                    }
+                }
+                else if (screen == 3) {
+                    if (isDown && mktIdx < (int)market.size() - 1) mktIdx++;
+                    if (isUp && mktIdx > 0) mktIdx--;
+                    if (isBack) screen = 0;
+                    if (isOk) {
+                        if (isInstalled(market[mktIdx].checkBin)) { int r = system((market[mktIdx].checkBin + " " + market[mktIdx].runArgs + " &").c_str()); (void)r; }
+                        else if (!isInstalling(market[mktIdx].pkg)) installInBackground(market[mktIdx].pkg);
+                    }
+                } else if (screen == 4) {
+                    if (isDown && hwIdx < (int)hwInfo.size() - 1) hwIdx++;
+                    if (isUp && hwIdx > 0) hwIdx--;
+                    if (isBack) { settingsList = buildSettings(); screen = 2; }
+                    if (isOk && hwIdx == (int)hwInfo.size() - 1) {
+                        if (!devMode && ++devClicks >= 5) { devMode = true; int r = system("touch /opt/tv-os/.devmode"); (void)r; showToast("Вы стали разработчиком!"); }
+                        else if (devMode) showToast("Вы уже разработчик");
+                    }
+                } else if (screen == 5) {
+                    if (isBack && otaStep != 3) { if (otaStep == 4) running = false; else screen = 2; }
+                    if (otaStep == 2) { if (isLeft) otaBtnIdx = 0; if (isRight) otaBtnIdx = 1; }
+                    if (isOk) {
+                        if (otaStep == 2) {
+                            if (otaBtnIdx == 0) { otaPct = 0; int r = system("/opt/tv-os/ota_update.sh"); (void)r; otaStep = 3; }
+                            else screen = 2;
+                        }
+                        else if (otaStep == 4) running = false;
+                        else if (otaStep == 1) otaStep = 0;
+                    }
+                } else if (screen == 6) {
+                    if (isDown && devIdx < (int)devItems.size() - 1) devIdx++;
+                    if (isUp && devIdx > 0) devIdx--;
+                    if (isBack) { settingsList = buildSettings(); screen = 2; }
+                    if (isOk) {
+                        std::string act = devItems[devIdx].action;
+                        if (act == "TERM_GUI") { termInput = ""; screen = 10; }
+                        else if (act == "USB_DEBUG") {
+                            usbDebug = !usbDebug;
+                            int r = system(usbDebug ? "touch /opt/tv-os/.adb_debug && adb start-server 2>/dev/null || true" : "rm -f /opt/tv-os/.adb_debug && adb kill-server 2>/dev/null || true"); (void)r;
+                            showToast(usbDebug ? "Отладка по USB (ADB) включена" : "Отладка по USB (ADB) отключена"); devItems = buildDevItems();
+                        } else if (act == "RESTART_UI") running = false;
+                        else if (act == "DISABLE_DEV") {
+                            devMode = false; int r = system("rm -f /opt/tv-os/.devmode"); (void)r; settingsList = buildSettings();
+                            setIdx = 0; showToast("Режим разработчика отключён"); screen = 2;
+                        }
+                    }
+                } else if (screen == 7) {
+                    if (isDown && wifiIdx < (int)wifiList.size() - 1) wifiIdx++;
+                    if (isUp && wifiIdx > 0) wifiIdx--;
+                    if (isBack) screen = 2;
+                    if (isOk && !wifiList.empty()) {
+                        targetSsid = wifiList[wifiIdx].ssid;
+                        if (wifiList[wifiIdx].security == "Открытая") {
+                            showToast("Подключение к " + targetSsid + "...");
+                            int r = system(("nmcli dev wifi connect \"" + targetSsid + "\" >/dev/null 2>&1").c_str()); (void)r;
+                            wifiList = scanWifiNetworks(); statusLine = getStatusBarText();
+                        } else { oskMode = 0; oskTitle = "Пароль для сети: " + targetSsid; oskBuffer = ""; oskRow = 0; oskCol = 0; oskActive = true; }
+                    }
+                } else if (screen == 8) {
+                    if (isDown && btIdx < (int)btList.size() - 1) btIdx++;
+                    if (isUp && btIdx > 0) btIdx--;
+                    if (isBack) screen = 2;
+                    if (isOk && !btList.empty()) {
+                        std::string mac = btList[btIdx].mac;
+                        if (btList[btIdx].connected) { int r = system(("bluetoothctl disconnect " + mac + " >/dev/null 2>&1").c_str()); (void)r; showToast("Устройство отключено"); }
+                        else { showToast("Сопряжение с " + btList[btIdx].name + "..."); int r = system(("bluetoothctl pair " + mac + " >/dev/null 2>&1 && bluetoothctl trust " + mac + " >/dev/null 2>&1 && bluetoothctl connect " + mac + " >/dev/null 2>&1").c_str()); (void)r; }
+                        btList = scanBluetoothDevices();
+                    }
+                } else if (screen == 9) {
+                    if (isBack) screen = 2;
+                }
+            }
+        }
+
+        for (int i = 0; i < (int)apps.size(); i++) apps[i].animScale += (((i == sel) ? 1.0f : 0.0f) - apps[i].animScale) * 0.22f;
+
+        int W, H; SDL_GetRendererOutputSize(ren, &W, &H); int marginX = W / 18;
+        SDL_SetRenderDrawColor(ren, cBg.r, cBg.g, cBg.b, 255); SDL_RenderClear(ren);
+        drawText(ren, fLogo, "MyTV", marginX, 44, cText);
+        drawText(ren, fSub, statusLine, W - marginX - 360, 54, cMuted);
+        drawText(ren, fHead, getTime(), W - marginX - 68, 48, cMuted);
+
+        std::string availUpd = getAvailUpdate();
+        if (!availUpd.empty()) {
+            SDL_Rect nb = { marginX + 110, 44, 245, 34 };
+            SDL_SetRenderDrawColor(ren, 34, 48, 68, 255); SDL_RenderFillRect(ren, &nb);
+            drawText(ren, fSub, "Доступно обновление " + availUpd, nb.x + 14, nb.y + 8, cAccent);
+        }
+
         if (screen == 0) {
             drawText(ren, fSub, "ПРИЛОЖЕНИЯ", marginX, 132, cMuted);
             int gap = 18, cardW = (W - marginX * 2 - 5 * gap) / 6, cardH = (int)(cardW * 0.95f), baseY = 172;
@@ -374,7 +523,8 @@ int main() {
                 drawText(ren, fSub, apps[i].sub, x + 16, y + h - 34, (s > 0.5f) ? cTextInv : cMuted);
             }
             drawText(ren, fSub, "Пульт: Стрелки • OK • Назад • Домой", marginX, H - 48, cMuted);
-        } else if (screen == 1) {
+        }
+        else if (screen == 1) {
             drawText(ren, fHead, atDrivesList ? "Этот компьютер" : "Файловый менеджер", marginX, 118, cText);
             drawText(ren, fSub, atDrivesList ? "Устройства и диски (поддержка .exe и .apk)" : currentDir.string(), marginX, 150, cMuted);
             int vis = 8, start = (fileIdx >= vis) ? (fileIdx - vis + 1) : 0;
@@ -478,9 +628,14 @@ int main() {
             drawText(ren, fHead, "Сеть и Wi-Fi", marginX, 118, cText);
             drawText(ren, fSub, wifiList.empty() ? "Беспроводные сети не найдены (используется проводное подключение)" : "Выберите сеть для подключения", marginX, 150, cMuted);
             int vis = 7, start = (wifiIdx >= vis) ? (wifiIdx - vis + 1) : 0;
-            if (!wifiList.empty()) { SDL_Rect cur = { marginX, 184 + (wifiIdx - start) * 64, W - marginX * 2, 54 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur); }
+            if (!wifiList.empty()) {
+                SDL_Rect cur = { marginX, 184 + (wifiIdx - start) * 64, W - marginX * 2, 54 };
+                SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+                SDL_RenderFillRect(ren, &cur);
+            }
             for (int i = start; i < (int)wifiList.size() && i < start + vis; i++) {
-                bool foc = (i == wifiIdx); SDL_Rect row = { marginX, 184 + (i - start) * 64, W - marginX * 2, 54 };
+                bool foc = (i == wifiIdx);
+                SDL_Rect row = { marginX, 184 + (i - start) * 64, W - marginX * 2, 54 };
                 if (!foc) {
                     SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
                     SDL_RenderFillRect(ren, &row);
