@@ -15,6 +15,7 @@ lb config \
   --linux-packages "linux-image" \
   --security false \
   --apt-indices false \
+  --zsync false \
   --mirror-bootstrap "$MIRROR" \
   --mirror-chroot "$MIRROR" \
   --mirror-binary "$MIRROR" \
@@ -115,5 +116,5 @@ chmod +x config/hooks/live/01-setup-mytv.hook.chroot
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
 sudo lb build
-mv live-image-amd64*.iso ../mytvos.iso
+mv *.iso ../mytvos.iso
 echo "=== ISO-образ mytvos.iso успешно собран! ==="
