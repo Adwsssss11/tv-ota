@@ -10,7 +10,7 @@ lb config \
   --mode debian \
   --architecture amd64 \
   --distribution bookworm \
-  --bootloaders "grub-pc" \
+  --bootloader "grub-pc" \
   --linux-flavours "amd64" \
   --linux-packages "linux-image" \
   --security false \
