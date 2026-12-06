@@ -4,15 +4,18 @@ set -e
 echo "=== Начинаем сборку загрузочного ISO-образа MyTV OS 2.0 ==="
 mkdir -p iso_build && cd iso_build
 
+MIRROR="http://deb.""debian.org/debian"
+SEC_MIRROR="http://security.""debian.org/debian-security"
+
 lb config \
   --mode debian \
   --architecture amd64 \
   --distribution bookworm \
-  --mirror-bootstrap "http://debian.org" \
-  --mirror-chroot "http://debian.org" \
-  --mirror-chroot-security "http://debian.org" \
-  --mirror-binary "http://debian.org" \
-  --mirror-binary-security "http://debian.org" \
+  --mirror-bootstrap "$MIRROR" \
+  --mirror-chroot "$MIRROR" \
+  --mirror-chroot-security "$SEC_MIRROR" \
+  --mirror-binary "$MIRROR" \
+  --mirror-binary-security "$SEC_MIRROR" \
   --binary-images iso-hybrid \
   --bootappend-live "boot=live components quiet splash loglevel=0 vt.global_cursor_default=0" \
   --archive-areas "main contrib non-free-firmware"
