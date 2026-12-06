@@ -4,15 +4,19 @@ set -e
 echo "=== Начинаем сборку загрузочного ISO-образа MyTV OS 2.0 ==="
 mkdir -p iso_build && cd iso_build
 
-# Инициализируем конфигурацию Debian 12 (Bookworm) x86_64
 lb config \
+  --mode debian \
   --architecture amd64 \
   --distribution bookworm \
+  --mirror-bootstrap "http://debian.org" \
+  --mirror-chroot "http://debian.org" \
+  --mirror-chroot-security "http://debian.org" \
+  --mirror-binary "http://debian.org" \
+  --mirror-binary-security "http://debian.org" \
   --binary-images iso-hybrid \
   --bootappend-live "boot=live components quiet splash loglevel=0 vt.global_cursor_default=0" \
   --archive-areas "main contrib non-free-firmware"
 
-# Список пакетов, которые сразу будут вшиты в ISO
 mkdir -p config/package-lists
 cat << 'EOF' > config/package-lists/mytv.list.chroot
 xorg
@@ -31,13 +35,11 @@ psmisc
 sudo
 EOF
 
-# Копируем скомпилированный бинарник tv_os и версию внутрь будущего ISO
 mkdir -p config/includes.chroot/opt/tv-os
 cp ../tv_os config/includes.chroot/opt/tv-os/tv_os
 cp ../version.txt config/includes.chroot/opt/tv-os/version.txt
 chmod +x config/includes.chroot/opt/tv-os/tv_os
 
-# Вшиваем скрипт проверки обновлений (ota_check.sh)
 cat << 'EOF' > config/includes.chroot/opt/tv-os/ota_check.sh
 #!/bin/bash
 REMOTE_VER=$(curl -fsSL "https://github.com" | tr -d "\r\n ")
@@ -49,7 +51,6 @@ else
 fi
 EOF
 
-# Вшиваем скрипт загрузки обновлений с реальными процентами (ota_update.sh)
 cat << 'EOF' > config/includes.chroot/opt/tv-os/ota_update.sh
 #!/bin/bash
 echo "0" > /tmp/ota_progress
@@ -65,11 +66,9 @@ echo "0" > /tmp/ota_progress
 EOF
 chmod +x config/includes.chroot/opt/tv-os/ota_*.sh
 
-# Отключаем пищалку BIOS/PC Speaker
 mkdir -p config/includes.chroot/etc/modprobe.d
 echo "blacklist pcspkr" > config/includes.chroot/etc/modprobe.d/nobeep.conf
 
-# Настраиваем автовход пользователя user и запуск оболочки MyTV в цикле
 mkdir -p config/includes.chroot/etc/systemd/system/getty@tty1.service.d
 cat << 'EOF' > config/includes.chroot/etc/systemd/system/getty@tty1.service.d/autologin.conf
 [Service]
@@ -96,7 +95,6 @@ done
 EOF
 chmod +x config/includes.chroot/etc/skel/.xinitrc
 
-# Хук внутри chroot: ставим заставку Plymouth и права sudo без пароля
 mkdir -p config/hooks/live
 cat << 'EOF' > config/hooks/live/01-setup-mytv.hook.chroot
 #!/bin/bash
@@ -106,7 +104,6 @@ chmod 440 /etc/sudoers.d/mytv-user
 EOF
 chmod +x config/hooks/live/01-setup-mytv.hook.chroot
 
-# Запускаем сборку ISO
 sudo lb build
 mv live-image-amd64.hybrid.iso ../mytvos.iso
 echo "=== ISO-образ mytvos.iso успешно собран! ==="
