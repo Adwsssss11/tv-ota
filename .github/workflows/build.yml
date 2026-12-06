@@ -1,24 +1,36 @@
-name: Build MyTV OTA
+name: Build MyTV OS & ISO
 
 on:
   push:
     paths:
       - 'tv_os.cpp'
       - 'version.txt'
+      - 'build_iso.sh'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Ставим компилятор и SDL2
-        run: sudo apt-get update && sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev
+
+      - name: Ставим компилятор, SDL2 и live-build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev live-build debootstrap xorriso isolinux syslinux-common
+
       - name: Компилируем tv_os
         run: g++ -O3 -s -std=c++17 tv_os.cpp -o tv_os -lSDL2 -lSDL2_ttf
-      - name: Выкладываем прошивку в Release
+
+      - name: Собираем загрузочный ISO-образ MyTV OS
+        run: |
+          chmod +x build_iso.sh
+          ./build_iso.sh
+
+      - name: Выкладываем прошивку и ISO в Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           files: |
             tv_os
             version.txt
+            mytvos.iso
