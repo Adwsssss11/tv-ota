@@ -55,7 +55,7 @@ std::string getTime() {
 }
 
 std::string getVersion() {
-    std::ifstream f("/opt/tv-os/version.txt"); std::string v = "1.9";
+    std::ifstream f("/opt/tv-os/version.txt"); std::string v = "2.0";
     if (f.is_open()) std::getline(f, v);
     return v;
 }
@@ -65,6 +65,13 @@ std::string getAvailUpdate() {
     std::ifstream f("/opt/tv-os/.update_available"); std::string v = "";
     if (f.is_open()) std::getline(f, v);
     return v;
+}
+
+int getOtaPercent() {
+    std::ifstream f("/tmp/ota_progress");
+    int p = 0;
+    if (f.is_open()) f >> p;
+    return std::clamp(p, 0, 100);
 }
 
 std::string getStatusBarText() {
@@ -153,7 +160,7 @@ std::vector<FileEntry> scanDir(const fs::path& dir, const fs::path& activeRoot) 
 }
 
 int main() {
-    int muteBeep = system("rmmod pcspkr 2>/dev/null || true"); (void)muteBeep;
+    int muteBeep = system("rmmod pcspkr 2>/dev/null || true; plymouth quit 2>/dev/null || true"); (void)muteBeep;
     fs::path internalStorage = "/home/tvuser/storage";
     fs::create_directories(internalStorage / "Movies");
     fs::create_directories(internalStorage / "Music");
@@ -164,12 +171,15 @@ int main() {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "2");
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
     TTF_Init();
+    SDL_StartTextInput();
 
     SDL_Window* win = SDL_CreateWindow("MyTV", 0, 0, 1280, 720, SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
     const char* fp = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    const char* fpMono = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
     TTF_Font *fLogo = TTF_OpenFont(fp, 28), *fHead = TTF_OpenFont(fp, 22), *fCard = TTF_OpenFont(fp, 19), *fSub = TTF_OpenFont(fp, 14);
+    TTF_Font *fTerm = TTF_OpenFont(fs::exists(fpMono) ? fpMono : fp, 15);
     std::vector<AppTile> apps = {
         { "Маркет", "Каталог приложений", "MARKET", { 28, 48, 66, 255 }, 1.0f },
         { "Медиаплеер", "VLC • Видео и ТВ", "vlc --fullscreen &", { 32, 37, 46, 255 }, 0.0f },
@@ -206,14 +216,14 @@ int main() {
             { "Обновление ПО", "Проверка и установка обновлений системы", "OTA_MENU" },
             { "Об устройстве", "Характеристики оборудования и сведения о системе", "ABOUT_MENU" }
         };
-        if (devMode) s.push_back({ "Для разработчиков", "Отладка, терминал и системные параметры", "DEV_MENU" });
+        if (devMode) s.push_back({ "Для разработчиков", "Встроенный терминал, ADB и системные параметры", "DEV_MENU" });
         return s;
     };
 
     auto buildDevItems = [&]() {
         return std::vector<SettingItem>{
+            { "Встроенный терминал MyTV", "Консоль с поддержкой физической и экранной клавиатуры", "TERM_GUI" },
             { "Отладка по USB (ADB)", usbDebug ? "Включено • Разрешена отладка с ПК" : "Отключено • Нажмите OK для включения", "USB_DEBUG" },
-            { "Терминал", "Открыть системную консоль (bash)", "TERM" },
             { "Перезапуск оболочки", "Принудительно перезагрузить интерфейс", "RESTART_UI" },
             { "Отключить режим разработчика", "Скрыть это меню из настроек", "DISABLE_DEV" }
         };
@@ -225,7 +235,7 @@ int main() {
         std::string disk = execCmd("df -h / | awk 'NR==2 {print $3 \" / \" $2 \" (свободно \" $4 \")\"}'");
         std::string ip = execCmd("hostname -I | awk '{print $1}'");
         return std::vector<std::pair<std::string, std::string>>{
-            { "Модель устройства", "MyTV Smart Box (x86_64)" },
+            { "Модель устройства", "MyTV Smart Box 2.0 (x86_64)" },
             { "Процессор", cpu.empty() ? "Неизвестно" : cpu },
             { "Оперативная память", ram.empty() ? "Неизвестно" : ram },
             { "Внутренний накопитель", disk.empty() ? "Неизвестно" : disk },
@@ -244,13 +254,28 @@ int main() {
     Uint32 statusTimer = 0; std::string statusLine = getStatusBarText();
     std::string monTemp = "", monRam = "", monLoad = "", monUp = "";
 
+    std::vector<std::string> termLines = { "MyTV OS 2.0 Built-in Terminal (введите команду или нажмите F2 для клавиатуры)", "Подсказка: введите 'clear' для очистки или 'exit' для выхода" };
+    std::string termInput = "";
+    auto runTermCommand = [&](const std::string& cmd) {
+        termLines.push_back("tvuser@mytv:~$ " + cmd);
+        if (cmd == "clear") { termLines.clear(); return; }
+        if (cmd == "exit") { screen = 6; return; }
+        std::string out = execCmd((cmd + " 2>&1").c_str());
+        if (out.empty()) termLines.push_back("[Выполнено]");
+        else {
+            std::istringstream iss(out); std::string l;
+            while (std::getline(iss, l)) termLines.push_back(l);
+        }
+        while (termLines.size() > 24) termLines.erase(termLines.begin());
+    };
+
     bool oskActive = false; int oskMode = 0, oskRow = 0, oskCol = 0;
     std::string oskTitle = "", oskBuffer = "", targetSsid = "";
     std::vector<std::vector<std::string>> oskKeys = {
         { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" },
         { "q", "w", "e", "r", "t", "y", "u", "i", "o", "p" },
         { "a", "s", "d", "f", "g", "h", "j", "k", "l", "-" },
-        { "z", "x", "c", "v", "b", "n", "m", "_", ".", "@" },
+        { "z", "x", "c", "v", "b", "n", "m", "_", ".", "/" },
         { "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P" },
         { "A", "S", "D", "F", "G", "H", "J", "K", "L", "!" },
         { "Z", "X", "C", "V", "B", "N", "M", "Пробел", "Стереть", "Готово", "Отмена" }
@@ -258,7 +283,7 @@ int main() {
 
     Uint32 toastTimer = 0; std::string toastMsg = "";
     auto showToast = [&](const std::string& msg) { toastMsg = msg; toastTimer = SDL_GetTicks() + 2600; };
-    int otaStep = 0, otaBtnIdx = 0; std::string foundUpdateVer = "";
+    int otaStep = 0, otaBtnIdx = 0, otaPct = 0; std::string foundUpdateVer = "";
 
     SDL_Color cBg = { 12, 14, 18, 255 }, cCard = { 24, 28, 35, 255 }, cFocus = { 240, 243, 248, 255 };
     SDL_Color cText = { 238, 240, 245, 255 }, cTextInv = { 16, 18, 22, 255 }, cMuted = { 128, 136, 152, 255 };
@@ -279,6 +304,10 @@ int main() {
 
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_TEXTINPUT) {
+                if (oskActive) oskBuffer += e.text.text;
+                else if (screen == 10) termInput += e.text.text;
+            }
             if (e.type == SDL_KEYDOWN) {
                 SDL_Keycode k = e.key.keysym.sym;
                 bool isLeft = (k == SDLK_LEFT), isRight = (k == SDLK_RIGHT);
@@ -311,10 +340,23 @@ int main() {
                                 int res = system(("nmcli dev wifi connect \"" + targetSsid + "\" password \"" + oskBuffer + "\" >/dev/null 2>&1").c_str());
                                 showToast(res == 0 ? ("Подключено к " + targetSsid) : "Неверный пароль");
                                 wifiList = scanWifiNetworks(); statusLine = getStatusBarText();
-                            } else if (!oskBuffer.empty()) {
+                            } else if (oskMode == 1 && !oskBuffer.empty()) {
                                 int r = system(("chromium --no-sandbox --start-fullscreen \"https://google.com" + oskBuffer + "\" &").c_str()); (void)r;
+                            } else if (oskMode == 2 && !oskBuffer.empty()) {
+                                runTermCommand(oskBuffer);
                             }
                         } else oskBuffer += key;
+                    }
+                    continue;
+                }
+
+                if (screen == 10) {
+                    if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) { screen = 6; continue; }
+                    if (k == SDLK_BACKSPACE) { if (!termInput.empty()) termInput.pop_back(); continue; }
+                    if (k == SDLK_F2) { oskMode = 2; oskTitle = "Ввод команды в терминал:"; oskBuffer = termInput; oskRow = 0; oskCol = 0; oskActive = true; continue; }
+                    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                        if (!termInput.empty()) { std::string c = termInput; termInput = ""; runTermCommand(c); }
+                        continue;
                     }
                     continue;
                 }
@@ -375,112 +417,6 @@ int main() {
                             sleepMinutes = (sleepMinutes == 0) ? 15 : ((sleepMinutes == 15) ? 30 : ((sleepMinutes == 30) ? 60 : 0));
                             sleepDeadline = SDL_GetTicks() + (Uint32)(sleepMinutes * 60 * 1000); settingsList = buildSettings();
                             showToast(sleepMinutes == 0 ? "Таймер сна отключён" : "Таймер сна: " + std::to_string(sleepMinutes) + " мин.");
-                        } else if (act == "CLEAN_RAM") { int r = system("sync && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true"); (void)r; showToast("Кэш очищен, память освобождена"); }
-                        else if (act == "OTA_MENU") { otaStep = 0; otaBtnIdx = 0; foundUpdateVer = ""; screen = 5; }
-                        else if (act == "ABOUT_MENU") { hwInfo = buildHardwareInfo(); hwIdx = 0; devClicks = 0; screen = 4; }
-                        else if (act == "DEV_MENU") { devItems = buildDevItems(); devIdx = 0; screen = 6; }
-                    }
-                }
-                else if (screen == 3) {
-                    if (isDown && mktIdx < (int)market.size() - 1) mktIdx++;
-                    if (isUp && mktIdx > 0) mktIdx--;
-                    if (isBack) screen = 0;
-                    if (isOk) {
-                        if (isInstalled(market[mktIdx].checkBin)) { int r = system((market[mktIdx].checkBin + " " + market[mktIdx].runArgs + " &").c_str()); (void)r; }
-                        else if (!isInstalling(market[mktIdx].pkg)) installInBackground(market[mktIdx].pkg);
-                    }
-                } else if (screen == 4) {
-                    if (isDown && hwIdx < (int)hwInfo.size() - 1) hwIdx++;
-                    if (isUp && hwIdx > 0) hwIdx--;
-                    if (isBack) { settingsList = buildSettings(); screen = 2; }
-                    if (isOk && hwIdx == (int)hwInfo.size() - 1) {
-                        if (!devMode && ++devClicks >= 5) { devMode = true; int r = system("touch /opt/tv-os/.devmode"); (void)r; showToast("Вы стали разработчиком!"); }
-                        else if (devMode) showToast("Вы уже разработчик");
-                    }
-                } else if (screen == 5) {
-                    if (isBack) { if (otaStep == 4) running = false; else screen = 2; }
-                    if (otaStep == 2) { if (isLeft) otaBtnIdx = 0; if (isRight) otaBtnIdx = 1; }
-                    if (isOk) {
-                        if (otaStep == 2) { if (otaBtnIdx == 0) otaStep = 3; else screen = 2; }
-                        else if (otaStep == 4) running = false;
-                        else if (otaStep == 1) otaStep = 0;
-                    }
-                } else if (screen == 6) {
-                    if (isDown && devIdx < (int)devItems.size() - 1) devIdx++;
-                    if (isUp && devIdx > 0) devIdx--;
-                    if (isBack) { settingsList = buildSettings(); screen = 2; }
-                    if (isOk) {
-                        std::string act = devItems[devIdx].action;
-                        if (act == "USB_DEBUG") {
-                            usbDebug = !usbDebug;
-                            int r = system(usbDebug ? "touch /opt/tv-os/.adb_debug && adb start-server 2>/dev/null || true" : "rm -f /opt/tv-os/.adb_debug && adb kill-server 2>/dev/null || true"); (void)r;
-                            showToast(usbDebug ? "Отладка по USB (ADB) включена" : "Отладка по USB (ADB) отключена"); devItems = buildDevItems();
-                        } else if (act == "TERM") { int r = system("xterm -fullscreen"); (void)r; }
-                        else if (act == "RESTART_UI") running = false;
-                        else if (act == "DISABLE_DEV") {
-                            devMode = false; int r = system("rm -f /opt/tv-os/.devmode"); (void)r; settingsList = buildSettings();
-                            setIdx = 0; showToast("Режим разработчика отключён"); screen = 2;
-                        }
-                    }
-                } else if (screen == 7) {
-                    if (isDown && wifiIdx < (int)wifiList.size() - 1) wifiIdx++;
-                    if (isUp && wifiIdx > 0) wifiIdx--;
-                    if (isBack) screen = 2;
-                    if (isOk && !wifiList.empty()) {
-                        targetSsid = wifiList[wifiIdx].ssid;
-                        if (wifiList[wifiIdx].security == "Открытая") {
-                            showToast("Подключение к " + targetSsid + "...");
-                            int r = system(("nmcli dev wifi connect \"" + targetSsid + "\" >/dev/null 2>&1").c_str()); (void)r;
-                            wifiList = scanWifiNetworks(); statusLine = getStatusBarText();
-                        } else { oskMode = 0; oskTitle = "Пароль для сети: " + targetSsid; oskBuffer = ""; oskRow = 0; oskCol = 0; oskActive = true; }
-                    }
-                } else if (screen == 8) {
-                    if (isDown && btIdx < (int)btList.size() - 1) btIdx++;
-                    if (isUp && btIdx > 0) btIdx--;
-                    if (isBack) screen = 2;
-                    if (isOk && !btList.empty()) {
-                        std::string mac = btList[btIdx].mac;
-                        if (btList[btIdx].connected) { int r = system(("bluetoothctl disconnect " + mac + " >/dev/null 2>&1").c_str()); (void)r; showToast("Устройство отключено"); }
-                        else { showToast("Сопряжение с " + btList[btIdx].name + "..."); int r = system(("bluetoothctl pair " + mac + " >/dev/null 2>&1 && bluetoothctl trust " + mac + " >/dev/null 2>&1 && bluetoothctl connect " + mac + " >/dev/null 2>&1").c_str()); (void)r; }
-                        btList = scanBluetoothDevices();
-                    }
-                } else if (screen == 9) {
-                    if (isBack) screen = 2;
-                }
-            }
-        }
-
-        for (int i = 0; i < (int)apps.size(); i++) apps[i].animScale += (((i == sel) ? 1.0f : 0.0f) - apps[i].animScale) * 0.22f;
-
-        int W, H; SDL_GetRendererOutputSize(ren, &W, &H); int marginX = W / 18;
-        SDL_SetRenderDrawColor(ren, cBg.r, cBg.g, cBg.b, 255); SDL_RenderClear(ren);
-        drawText(ren, fLogo, "MyTV", marginX, 44, cText);
-        drawText(ren, fSub, statusLine, W - marginX - 360, 54, cMuted);
-        drawText(ren, fHead, getTime(), W - marginX - 68, 48, cMuted);
-
-        std::string availUpd = getAvailUpdate();
-        if (!availUpd.empty()) {
-            SDL_Rect nb = { marginX + 110, 44, 245, 34 };
-            SDL_SetRenderDrawColor(ren, 34, 48, 68, 255); SDL_RenderFillRect(ren, &nb);
-            drawText(ren, fSub, "Доступно обновление " + availUpd, nb.x + 14, nb.y + 8, cAccent);
-        }
-        if (screen == 0) {
-            drawText(ren, fSub, "ПРИЛОЖЕНИЯ", marginX, 132, cMuted);
-            int gap = 18, cardW = (W - marginX * 2 - 5 * gap) / 6, cardH = (int)(cardW * 0.95f), baseY = 172;
-            for (int i = 0; i < (int)apps.size(); i++) {
-                float s = apps[i].animScale; int exp = (int)(s * 9.0f), x = marginX + i * (cardW + gap) - exp, y = baseY - exp, w = cardW + exp * 2, h = cardH + exp * 2;
-                SDL_Rect rect = { x, y, w, h };
-                SDL_SetRenderDrawColor(ren, (Uint8)(apps[i].baseColor.r + (cFocus.r - apps[i].baseColor.r) * s), (Uint8)(apps[i].baseColor.g + (cFocus.g - apps[i].baseColor.g) * s), (Uint8)(apps[i].baseColor.b + (cFocus.b - apps[i].baseColor.b) * s), 255);
-                SDL_RenderFillRect(ren, &rect);
-                if (s > 0.1f) { SDL_Rect bar = { x, y, w, 4 }; SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &bar); }
-                drawText(ren, fCard, apps[i].title, x + 16, y + h - 62, (s > 0.5f) ? cTextInv : cText);
-                drawText(ren, fSub, apps[i].sub, x + 16, y + h - 34, (s > 0.5f) ? cTextInv : cMuted);
-            }
-            drawText(ren, fSub, "Пульт: Стрелки • OK • Назад • Домой", marginX, H - 48, cMuted);
-        } else if (screen == 1) {
-            drawText(ren, fHead, atDrivesList ? "Этот компьютер" : "Файловый менеджер", marginX, 118, cText);
-            drawText(ren, fSub, atDrivesList ? "Устройства и диски (поддержка .exe и .apk)" : currentDir.string(), marginX, 150, cMuted);
-            int vis = 8, start = (fileIdx >= vis) ? (fileIdx - vis + 1) : 0;
             if (!files.empty()) { SDL_Rect cur = { marginX, 192 + (fileIdx - start) * 56, W - marginX * 2, 48 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur); }
             for (int i = start; i < (int)files.size() && i < start + vis; i++) {
                 bool foc = (i == fileIdx); SDL_Rect row = { marginX, 192 + (i - start) * 56, W - marginX * 2, 48 };
@@ -553,18 +489,21 @@ int main() {
                 SDL_SetRenderDrawColor(ren, otaBtnIdx == 1 ? cFocus.r : 36, otaBtnIdx == 1 ? cFocus.g : 42, otaBtnIdx == 1 ? cFocus.b : 52, 255); SDL_RenderFillRect(ren, &b2);
                 drawTextCentered(ren, fCard, "Отменить", b2.x + 90, b2.y + 10, otaBtnIdx == 1 ? cTextInv : cText);
             } else if (otaStep == 3) {
-                drawTextCentered(ren, fCard, "Загрузка обновления...", W / 2, modal.y + 68, cAccent);
-                drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
-                SDL_RenderPresent(ren); int r = system("/opt/tv-os/ota_update.sh"); (void)r; otaStep = 4; continue;
+                otaPct = getOtaPercent();
+                drawTextCentered(ren, fCard, "Загрузка обновления: " + std::to_string(otaPct) + "%", W / 2, modal.y + 42, cAccent);
+                SDL_Rect barBg = { modal.x + 40, modal.y + 94, 400, 16 };
+                SDL_SetRenderDrawColor(ren, 14, 17, 22, 255); SDL_RenderFillRect(ren, &barBg);
+                SDL_Rect barFill = { modal.x + 40, modal.y + 94, 400 * otaPct / 100, 16 };
+                SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &barFill);
+                if (otaPct >= 100) otaStep = 4;
             } else if (otaStep == 4) {
-                drawTextCentered(ren, fCard, "Обновление готово к запуску", W / 2, modal.y + 38, cGreen);
+                drawTextCentered(ren, fCard, "Обновление готово к запуску (100%)", W / 2, modal.y + 38, cGreen);
                 SDL_Rect btn = { modal.x + 125, modal.y + 92, 230, 44 };
                 SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &btn);
                 drawTextCentered(ren, fCard, "Перезапустить", W / 2, btn.y + 10, cTextInv);
             }
             drawTextCentered(ren, fSub, "Текущая версия: " + getVersion(), W / 2, H - 56, cMuted);
-        }
-        else if (screen == 6) {
+        } else if (screen == 6) {
             drawText(ren, fHead, "Для разработчиков", marginX, 118, cText); drawText(ren, fSub, "Системные инструменты и отладка", marginX, 150, cAccent);
             SDL_Rect cur = { marginX, 184 + devIdx * 64, W - marginX * 2, 54 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur);
             for (int i = 0; i < (int)devItems.size(); i++) {
@@ -581,25 +520,40 @@ int main() {
             if (!wifiList.empty()) { SDL_Rect cur = { marginX, 184 + (wifiIdx - start) * 64, W - marginX * 2, 54 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur); }
             for (int i = start; i < (int)wifiList.size() && i < start + vis; i++) {
                 bool foc = (i == wifiIdx); SDL_Rect row = { marginX, 184 + (i - start) * 64, W - marginX * 2, 54 };
-                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                if (!foc) {
+                    SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
+                    SDL_RenderFillRect(ren, &row);
+                }
                 drawText(ren, fCard, wifiList[i].ssid, row.x + 22, row.y + 7, foc ? cTextInv : cText);
                 drawText(ren, fSub, "Сигнал: " + wifiList[i].signal + " • " + wifiList[i].security, row.x + 22, row.y + 31, foc ? cTextInv : cMuted);
-                if (wifiList[i].active) drawText(ren, fSub, "Подключено", row.x + row.w - 135, row.y + 18, foc ? cTextInv : cGreen);
+                if (wifiList[i].active) {
+                    drawText(ren, fSub, "Подключено", row.x + row.w - 135, row.y + 18, foc ? cTextInv : cGreen);
+                }
             }
             if ((int)wifiList.size() > vis) {
                 int trackH = vis * 64 - 10, thumbH = std::max(28, trackH * vis / (int)wifiList.size());
                 int thumbY = 184 + (trackH - thumbH) * start / ((int)wifiList.size() - vis);
-                SDL_Rect sb = { W - marginX + 10, thumbY, 5, thumbH }; SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &sb);
+                SDL_Rect sb = { W - marginX + 10, thumbY, 5, thumbH };
+                SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255);
+                SDL_RenderFillRect(ren, &sb);
             }
             drawText(ren, fSub, "OK — подключиться • Назад — выход", marginX, H - 48, cMuted);
         } else if (screen == 8) {
             drawText(ren, fHead, "Bluetooth", marginX, 118, cText);
             drawText(ren, fSub, btList.empty() ? "Устройства поблизости не найдены" : "Нажмите OK для сопряжения или отключения", marginX, 150, cMuted);
             int vis = 7, start = (btIdx >= vis) ? (btIdx - vis + 1) : 0;
-            if (!btList.empty()) { SDL_Rect cur = { marginX, 184 + (btIdx - start) * 64, W - marginX * 2, 54 }; SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255); SDL_RenderFillRect(ren, &cur); }
+            if (!btList.empty()) {
+                SDL_Rect cur = { marginX, 184 + (btIdx - start) * 64, W - marginX * 2, 54 };
+                SDL_SetRenderDrawColor(ren, cFocus.r, cFocus.g, cFocus.b, 255);
+                SDL_RenderFillRect(ren, &cur);
+            }
             for (int i = start; i < (int)btList.size() && i < start + vis; i++) {
-                bool foc = (i == btIdx); SDL_Rect row = { marginX, 184 + (i - start) * 64, W - marginX * 2, 54 };
-                if (!foc) { SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row); }
+                bool foc = (i == btIdx);
+                SDL_Rect row = { marginX, 184 + (i - start) * 64, W - marginX * 2, 54 };
+                if (!foc) {
+                    SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
+                    SDL_RenderFillRect(ren, &row);
+                }
                 drawText(ren, fCard, btList[i].name, row.x + 22, row.y + 7, foc ? cTextInv : cText);
                 drawText(ren, fSub, btList[i].mac, row.x + 22, row.y + 31, foc ? cTextInv : cMuted);
                 drawText(ren, fSub, btList[i].connected ? "Подключено" : "Сопрячь", row.x + row.w - 135, row.y + 18, foc ? cTextInv : (btList[i].connected ? cGreen : cAccent));
@@ -607,7 +561,9 @@ int main() {
             if ((int)btList.size() > vis) {
                 int trackH = vis * 64 - 10, thumbH = std::max(28, trackH * vis / (int)btList.size());
                 int thumbY = 184 + (trackH - thumbH) * start / ((int)btList.size() - vis);
-                SDL_Rect sb = { W - marginX + 10, thumbY, 5, thumbH }; SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255); SDL_RenderFillRect(ren, &sb);
+                SDL_Rect sb = { W - marginX + 10, thumbY, 5, thumbH };
+                SDL_SetRenderDrawColor(ren, cAccent.r, cAccent.g, cAccent.b, 255);
+                SDL_RenderFillRect(ren, &sb);
             }
             drawText(ren, fSub, "OK — выбрать • Назад — выход", marginX, H - 48, cMuted);
         } else if (screen == 9) {
@@ -621,28 +577,53 @@ int main() {
             };
             for (int i = 0; i < (int)mItems.size(); i++) {
                 SDL_Rect row = { marginX, 192 + i * 64, W - marginX * 2, 54 };
-                SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255); SDL_RenderFillRect(ren, &row);
+                SDL_SetRenderDrawColor(ren, cCard.r, cCard.g, cCard.b, 255);
+                SDL_RenderFillRect(ren, &row);
                 drawText(ren, fCard, mItems[i].first, row.x + 24, row.y + 15, cText);
                 drawText(ren, fCard, mItems[i].second, row.x + row.w / 2, row.y + 15, cAccent);
             }
             drawText(ren, fSub, "Назад — выход", marginX, H - 48, cMuted);
+        } else if (screen == 10) {
+            drawText(ren, fHead, "Терминал MyTV OS 2.0", marginX, 118, cText);
+            drawText(ren, fSub, "F2 — экранная клавиатура • Enter — выполнить • Esc — выход", marginX, 150, cAccent);
+            SDL_Rect termBox = { marginX, 184, W - marginX * 2, H - 250 };
+            SDL_SetRenderDrawColor(ren, 16, 20, 26, 255);
+            SDL_RenderFillRect(ren, &termBox);
+            int maxLines = (termBox.h - 48) / 22;
+            int firstLine = ((int)termLines.size() > maxLines) ? ((int)termLines.size() - maxLines) : 0;
+            for (int i = firstLine; i < (int)termLines.size(); i++) {
+                drawText(ren, fTerm, termLines[i], termBox.x + 16, termBox.y + 12 + (i - firstLine) * 22, cText);
+            }
+            SDL_Rect cmdLine = { termBox.x + 12, termBox.y + termBox.h - 36, termBox.w - 24, 28 };
+            SDL_SetRenderDrawColor(ren, 26, 32, 42, 255);
+            SDL_RenderFillRect(ren, &cmdLine);
+            drawText(ren, fTerm, "tvuser@mytv:~$ " + termInput + "_", cmdLine.x + 8, cmdLine.y + 5, cGreen);
         }
 
         if (oskActive) {
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(ren, 8, 10, 14, 230);
-            SDL_Rect dim = { 0, 0, W, H }; SDL_RenderFillRect(ren, &dim);
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ren, 8, 10, 14, 230);
+            SDL_Rect dim = { 0, 0, W, H };
+            SDL_RenderFillRect(ren, &dim);
+
             SDL_Rect box = { (W - 840) / 2, (H - 440) / 2, 840, 440 };
-            SDL_SetRenderDrawColor(ren, 24, 28, 35, 255); SDL_RenderFillRect(ren, &box);
+            SDL_SetRenderDrawColor(ren, 24, 28, 35, 255);
+            SDL_RenderFillRect(ren, &box);
+
             drawText(ren, fCard, oskTitle, box.x + 24, box.y + 18, cText);
             SDL_Rect inp = { box.x + 24, box.y + 52, 792, 42 };
-            SDL_SetRenderDrawColor(ren, 14, 17, 22, 255); SDL_RenderFillRect(ren, &inp);
+            SDL_SetRenderDrawColor(ren, 14, 17, 22, 255);
+            SDL_RenderFillRect(ren, &inp);
             drawText(ren, fCard, oskBuffer + "_", inp.x + 14, inp.y + 9, cAccent);
+
             for (int r = 0; r < (int)oskKeys.size(); r++) {
-                int cols = (int)oskKeys[r].size(), cw = (792 - (cols - 1) * 6) / cols;
+                int cols = (int)oskKeys[r].size();
+                int cw = (792 - (cols - 1) * 6) / cols;
                 for (int c = 0; c < cols; c++) {
                     bool foc = (r == oskRow && c == oskCol);
                     SDL_Rect cell = { box.x + 24 + c * (cw + 6), box.y + 112 + r * 44, cw, 38 };
-                    SDL_SetRenderDrawColor(ren, foc ? 240 : 36, foc ? 243 : 42, foc ? 248 : 52, 255); SDL_RenderFillRect(ren, &cell);
+                    SDL_SetRenderDrawColor(ren, foc ? 240 : 36, foc ? 243 : 42, foc ? 248 : 52, 255);
+                    SDL_RenderFillRect(ren, &cell);
                     drawTextCentered(ren, fSub, oskKeys[r][c], cell.x + cw / 2, cell.y + 10, foc ? cTextInv : cText);
                 }
             }
@@ -650,7 +631,8 @@ int main() {
 
         if (!toastMsg.empty() && SDL_GetTicks() < toastTimer) {
             SDL_Rect tb = { (W - 440) / 2, H - 95, 440, 42 };
-            SDL_SetRenderDrawColor(ren, 34, 42, 54, 245); SDL_RenderFillRect(ren, &tb);
+            SDL_SetRenderDrawColor(ren, 34, 42, 54, 245);
+            SDL_RenderFillRect(ren, &tb);
             drawTextCentered(ren, fSub, toastMsg, W / 2, tb.y + 12, cText);
         }
 
@@ -664,7 +646,15 @@ int main() {
         SDL_RenderPresent(ren);
     }
 
-    TTF_CloseFont(fLogo); TTF_CloseFont(fHead); TTF_CloseFont(fCard); TTF_CloseFont(fSub);
-    SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); TTF_Quit(); SDL_Quit();
+    SDL_StopTextInput();
+    TTF_CloseFont(fLogo);
+    TTF_CloseFont(fHead);
+    TTF_CloseFont(fCard);
+    TTF_CloseFont(fSub);
+    TTF_CloseFont(fTerm);
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    TTF_Quit();
+    SDL_Quit();
     return 0;
 }
