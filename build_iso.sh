@@ -38,7 +38,10 @@ plymouth
 plymouth-themes
 psmisc
 sudo
+grub-pc
+syslinux-utils
 EOF
+
 
 mkdir -p config/includes.chroot/opt/tv-os
 cp ../tv_os config/includes.chroot/opt/tv-os/tv_os
