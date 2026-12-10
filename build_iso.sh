@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-U="https://github.comAdwsssss11/tv-ota/releases/download/latest"
+U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
