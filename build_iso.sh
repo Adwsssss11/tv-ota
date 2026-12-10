@@ -5,9 +5,25 @@ U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
-lb config --architecture amd64 --distribution bookworm \
-  --archive-areas "main contrib non-free-firmware" \
-  --bootappend-live "boot=live components username=root quiet splash loglevel=0 vt.global_cursor_default=0"
+MIRROR="http://debian.org"
+
+lb config \
+  --mode debian \
+  --architecture amd64 \
+  --distribution bookworm \
+  --bootloader "grub-pc" \
+  --linux-flavours "amd64" \
+  --linux-packages "linux-image" \
+  --security false \
+  --apt-indices false \
+  --zsync false \
+  --mirror-bootstrap "$MIRROR" \
+  --mirror-chroot "$MIRROR" \
+  --mirror-binary "$MIRROR" \
+  --binary-images iso \
+  --bootappend-live "boot=live components username=root quiet splash loglevel=0 vt.global_cursor_default=0" \
+  --archive-areas "main contrib non-free-firmware"
+
 
 echo "linux-image-amd64 live-boot systemd-sysv xorg openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes psmisc g++" > config/package-lists/tv.list.chroot
 
@@ -258,10 +274,10 @@ int main() {
 }
 EOF
 
-# Компилируем установщик и скачиваем актуальную прошивку 2.0 с GitHub
-g++ -O3 -s -std=c++17 installer.cpp -o config/includes.chroot/opt/tv-os/installer -lSDL2 -lSDL2_ttf
-curl -fsSL "$U/tv_os" -o config/includes.chroot/opt/tv-os/tv_os
-curl -fsSL "$U/version.txt" -o config/includes.chroot/opt/tv-os/version.txt
+# Компилируем установщик и копируем актуальную прошивку 2.0 из репозитория
+g++ -O3 -s -std=c++17 -Wno-unused-result installer.cpp -o config/includes.chroot/opt/tv-os/installer -lSDL2 -lSDL2_ttf
+cp "$GITHUB_WORKSPACE/tv_os" config/includes.chroot/opt/tv-os/tv_os
+cp "$GITHUB_WORKSPACE/version.txt" config/includes.chroot/opt/tv-os/version.txt
 chmod +x config/includes.chroot/opt/tv-os/tv_os
 
 # Запуск оболочки без чёрного экрана после заставки Plymouth
@@ -293,5 +309,5 @@ fi
 EOF
 
 sudo lb build
-cp live-image-amd64.hybrid.iso /mnt/d/projects/mytvos-2.0.iso
-echo "=== ЮБИЛЕЙНЫЙ ОБРАЗ mytvos-2.0.iso СОХРАНЁН НА ДИСК D:\projects! ==="
+cp live-image-amd64*.iso ../mytvos.iso
+echo "=== ISO-образ mytvos.iso успешно собран! ==="
