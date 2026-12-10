@@ -308,6 +308,7 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
+sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 sudo lb build
-cp live-image-amd64*.iso ../mytvos.iso
+cp live-image-amd64*.iso "$GITHUB_WORKSPACE/mytvos.iso"
 echo "=== ISO-образ mytvos.iso успешно собран! ==="
