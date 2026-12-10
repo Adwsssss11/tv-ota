@@ -5,13 +5,12 @@ U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
-MIRROR="https://deb.debian.org/debian"
+MIRROR="http://deb.""debian.org/debian"
 
 lb config \
   --mode debian \
   --architecture amd64 \
   --distribution bookworm \
-  --bootloader "grub-pc" \
   --linux-flavours "amd64" \
   --linux-packages "linux-image" \
   --security false \
@@ -20,7 +19,7 @@ lb config \
   --mirror-bootstrap "$MIRROR" \
   --mirror-chroot "$MIRROR" \
   --mirror-binary "$MIRROR" \
-  --binary-images iso \
+  --binary-images iso-hybrid \
   --bootappend-live "boot=live components username=root quiet splash loglevel=0 vt.global_cursor_default=0" \
   --archive-areas "main contrib non-free-firmware"
 
@@ -308,7 +307,11 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
+sudo mkdir -p /root/isolinux
+sudo cp /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/ 2>/dev/null || true
+sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ 2>/dev/null || true
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
+
 sudo lb build
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
 echo "=== ISO-образ mytvos.iso успешно собран! ==="
