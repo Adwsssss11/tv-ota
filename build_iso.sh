@@ -148,9 +148,9 @@ chmod +x config/includes.chroot/opt/tv-os/do_install.sh
 cat << 'EOF' > config/hooks/live/01-plymouth.hook.chroot
 #!/bin/bash
 plymouth-set-default-theme -R spinner 2>/dev/null || true
-mkdir -p /root/isolinux
-cp /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/ 2>/dev/null || true
-cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ 2>/dev/null || true
+mkdir -p /isolinux
+cp /usr/lib/ISOLINUX/isolinux.bin /isolinux/ 2>/dev/null || true
+cp /usr/lib/syslinux/modules/bios/*.c32 /isolinux/ 2>/dev/null || true
 EOF
 chmod +x config/hooks/live/01-plymouth.hook.chroot
 
@@ -310,9 +310,9 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
-sudo mkdir -p /root/isolinux
-sudo cp /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/ 2>/dev/null || true
-sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ 2>/dev/null || true
+sudo mkdir -p config/includes.binary/isolinux
+sudo cp /usr/lib/ISOLINUX/isolinux.bin config/includes.binary/isolinux/ 2>/dev/null || true
+sudo cp /usr/lib/syslinux/modules/bios/*.c32 config/includes.binary/isolinux/ 2>/dev/null || true
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
 sudo lb build
