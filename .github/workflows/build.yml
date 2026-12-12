@@ -16,15 +16,22 @@ jobs:
       - name: Ставим компилятор, SDL2 и live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev live-build debootstrap xorriso isolinux syslinux-common syslinux-utils debian-archive-keyring
+          sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev
 
       - name: Компилируем tv_os
         run: g++ -O3 -s -std=c++17 tv_os.cpp -o tv_os -lSDL2 -lSDL2_ttf
 
-      - name: Собираем загрузочный ISO-образ MyTV OS
+      - name: Собираем загрузочный ISO-образ внутри чистого Debian 12
         run: |
-          chmod +x build_iso.sh
-          ./build_iso.sh
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -e GITHUB_WORKSPACE=/workspace \
+            debian:bookworm bash -c "
+              apt-get update && \
+              apt-get install -y live-build debootstrap xorriso isolinux syslinux-common syslinux-utils g++ libsdl2-dev libsdl2-ttf-dev curl && \
+              chmod +x /workspace/build_iso.sh && \
+              /workspace/build_iso.sh
+            "
 
       - name: Выкладываем прошивку и ISO в Release
         uses: softprops/action-gh-release@v2
