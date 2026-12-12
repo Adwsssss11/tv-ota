@@ -260,6 +260,37 @@ chmod +x config/hooks/binary/01-fix-isolinux.hook.binary
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
-sudo lb build
-cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
+sudo lb build || true
+
+# Прямая упаковка готового filesystem.squashfs в загрузочный гибридный ISO через xorriso
+mkdir -p iso_root/live iso_root/isolinux
+cp binary/live/vmlinuz* iso_root/live/vmlinuz
+cp binary/live/initrd* iso_root/live/initrd.img
+cp binary/live/filesystem.squashfs iso_root/live/filesystem.squashfs
+
+cp /usr/lib/ISOLINUX/isolinux.bin iso_root/isolinux/
+cp /usr/lib/syslinux/modules/bios/*.c32 iso_root/isolinux/
+
+cat << 'EOF' > iso_root/isolinux/isolinux.cfg
+UI vesamenu.c32
+TIMEOUT 10
+DEFAULT mytv
+
+LABEL mytv
+  MENU LABEL MyTV OS 2.0
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components username=root quiet splash loglevel=0 vt.global_cursor_default=0
+EOF
+
+xorriso -as mkisofs \
+  -iso-level 3 \
+  -full-iso9660-filenames \
+  -volid "MYTVOS_2_0" \
+  -eltorito-boot isolinux/isolinux.bin \
+  -eltorito-catalog isolinux/boot.cat \
+  -no-emul-boot -boot-load-size 4 -boot-info-table \
+  -isohybrid-mbr /usr/lib/ISOLINUX/isohdpfx.bin \
+  -output "$GITHUB_WORKSPACE/mytvos.iso" \
+  iso_root
+
 echo "=== ОБРАЗ mytvos.iso УСПЕШНО СОБРАН! ==="
