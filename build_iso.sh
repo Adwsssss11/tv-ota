@@ -258,7 +258,7 @@ EOF
 chmod +x config/hooks/normal/99-fix-isolinux.hook.chroot
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i '/isolinux\.bin/i mkdir -p chroot/root/isolinux /root/isolinux && cp -f /usr/lib/ISOLINUX/isolinux.bin /usr/lib/syslinux/modules/bios/*.c32 chroot/root/isolinux/ 2>/dev/null || true && cp -f /usr/lib/ISOLINUX/isolinux.bin /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ 2>/dev/null || true' /usr/lib/live/build/binary_syslinux
+sudo sed -i '/isolinux\.bin/i mkdir -p chroot/root/isolinux /root/isolinux && cp -f /usr/lib/ISOLINUX/isolinux.bin /usr/lib/syslinux/modules/bios/*.c32 chroot/root/isolinux/ 2>/dev/null || true && cp -f /usr/lib/ISOLINUX/isolinux.bin /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ 2>/dev/null || true' /usr/lib/live/build/lb_binary_syslinux 2>/dev/null || true
 
 sudo lb build
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
