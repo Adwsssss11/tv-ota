@@ -258,12 +258,27 @@ EOF
 chmod +x config/hooks/normal/99-fix-isolinux.hook.chroot
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|~/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|~/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|\${HOME}/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|\${HOME}/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
+
+# Перехватчик cp для isolinux.bin и vesamenu.c32
+sudo mv /bin/cp /bin/cp.real
+sudo bash -c 'cat << "EOF" > /bin/cp
+#!/bin/bash
+ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" == *"/root/isolinux/isolinux.bin" ]]; then
+        ARGS+=("/usr/lib/ISOLINUX/isolinux.bin")
+    elif [[ "$arg" == *"/root/isolinux/vesamenu.c32" ]]; then
+        ARGS+=("/usr/lib/syslinux/modules/bios/vesamenu.c32")
+    else
+        ARGS+=("$arg")
+    fi
+done
+exec /bin/cp.real "${ARGS[@]}"
+EOF'
+sudo chmod +x /bin/cp
 
 sudo lb build
+sudo mv /bin/cp.real /bin/cp
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
 echo "=== ОБРАЗ mytvos.iso УСПЕШНО СОБРАН! ==="
 
