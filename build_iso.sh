@@ -4,7 +4,7 @@ set -e
 U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 MIRROR="http://deb.debian.org/debian"
 
-sudo apt-get update -qq && sudo apt-get install -y -qq isolinux syslinux-common syslinux-utils
+sudo apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
@@ -260,7 +260,7 @@ chmod +x config/hooks/binary/01-fix-isolinux.hook.binary
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
-sudo lb build || true
+lb build || true
 
 # Прямая упаковка готового filesystem.squashfs в загрузочный гибридный ISO через xorriso
 mkdir -p iso_root/live iso_root/isolinux
