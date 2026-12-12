@@ -184,7 +184,7 @@ int main() {
     std::vector<AppTile> apps = {
         { "Маркет", "Каталог приложений", "MARKET", { 28, 48, 66, 255 }, 1.0f },
         { "Медиаплеер", "VLC • Видео и ТВ", "vlc --fullscreen &", { 32, 37, 46, 255 }, 0.0f },
-        { "Браузер", "Chromium • Веб на ТВ", "chromium --no-sandbox --start-fullscreen --window-position=0,0 &", { 32, 37, 46, 255 }, 0.0f },
+        { "Браузер", "Chromium • ТВ-режим для пульта", "chromium --no-sandbox --kiosk --force-device-scale-factor=1.5 --enable-spatial-navigation --user-agent=\"Mozilla/5.0 (X11; Linux x86_64; SmartTV) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36\" https://google.com &", { 32, 37, 46, 255 }, 0.0f },
         { "Файлы", "Диски и USB-флешки", "FILES", { 32, 37, 46, 255 }, 0.0f },
         { "Настройки", "Wi-Fi, Bluetooth, ТВ", "SETTINGS", { 32, 37, 46, 255 }, 0.0f },
         { "Питание", "Выключить ТВ", "poweroff", { 52, 32, 36, 255 }, 0.0f }
@@ -341,7 +341,7 @@ int main() {
                                 showToast(res == 0 ? ("Подключено к " + targetSsid) : "Неверный пароль");
                                 wifiList = scanWifiNetworks(); statusLine = getStatusBarText();
                             } else if (oskMode == 1 && !oskBuffer.empty()) {
-                                int r = system(("chromium --no-sandbox --start-fullscreen \"https://google.com" + oskBuffer + "\" &").c_str()); (void)r;
+                                int r = system(("chromium --no-sandbox --kiosk --force-device-scale-factor=1.5 --enable-spatial-navigation \"https://google.com" + oskBuffer + "\" &").c_str()); (void)r;
                             } else if (oskMode == 2 && !oskBuffer.empty()) {
                                 runTermCommand(oskBuffer);
                             }
