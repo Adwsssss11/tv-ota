@@ -1,4 +1,4 @@
-namse: Build MyTV OS & ISO
+name: Build MyTV OS & ISO
 
 on:
   push:
