@@ -248,11 +248,15 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
+sudo mkdir -p /root/isolinux
+sudo cp /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/
+sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|/root/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|/root/isolinux/\*.c32|/usr/lib/syslinux/modules/bios/*.c32|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|/root/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|root/isolinux/isolinux.bin|usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|root/isolinux/\*.c32|usr/lib/syslinux/modules/bios/*.c32|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|root/isolinux/vesamenu.c32|usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
 
 sudo lb build
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
-echo "=== ЮБИЛЕЙНЫЙ ОБРАЗ mytvos.iso (2.0) УСПЕШНО СОБРАН! ==="
+echo "=== ОБРАЗ mytvos.iso УСПЕШНО СОБРАН! ==="
+
