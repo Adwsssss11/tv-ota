@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-U="https://""https://github.com""releases/download/latest"
-MIRROR="http://""deb.""debian.org/debian"
+U="https://https://github.comAdwsssss11/tv-ota/releases/download/latest"
+MIRROR="http://deb.debian.org/debian"
 
 sudo apt-get update -qq && sudo apt-get install -y -qq isolinux syslinux-common syslinux-utils
 
@@ -248,13 +248,16 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
-sudo mkdir -p /root/isolinux
-sudo cp /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/
-sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/
+mkdir -p config/hooks/normal
+cat << 'EOF' > config/hooks/normal/99-fix-isolinux.hook.chroot
+#!/bin/bash
+mkdir -p /root/isolinux
+cp -f /usr/lib/ISOLINUX/isolinux.bin /root/isolinux/
+cp -f /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/
+EOF
+chmod +x config/hooks/normal/99-fix-isolinux.hook.chroot
+
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|root/isolinux/isolinux.bin|usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|root/isolinux/\*.c32|usr/lib/syslinux/modules/bios/*.c32|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|root/isolinux/vesamenu.c32|usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
 
 sudo lb build
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
