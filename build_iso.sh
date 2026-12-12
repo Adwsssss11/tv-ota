@@ -248,22 +248,15 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
-# Универсальный поиск isolinux.bin и vesamenu.c32 везде (на хосте и внутри chroot)
-mkdir -p config/hooks/normal
-cat << 'EOF' > config/hooks/normal/99-isolinux-anywhere.hook.chroot
+# Хук этапа binary (выполняется прямо перед упаковкой isolinux!)
+mkdir -p config/hooks/binary
+cat << 'EOF' > config/hooks/binary/01-fix-isolinux.hook.binary
 #!/bin/bash
-mkdir -p /root/isolinux
-find /usr -name "isolinux.bin" -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
-find /usr -name "vesamenu.c32" -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
-find /usr -name "ldlinux.c32" -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
-find /usr -name "libcom32.c32" -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
-find /usr -name "libutil.c32" -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
+mkdir -p chroot/root/isolinux /root/isolinux
+find /usr chroot/usr -name "isolinux.bin" -exec cp -f {} chroot/root/isolinux/ \; -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
+find /usr chroot/usr -name "*.c32" -exec cp -f {} chroot/root/isolinux/ \; -exec cp -f {} /root/isolinux/ \; 2>/dev/null || true
 EOF
-chmod +x config/hooks/normal/99-isolinux-anywhere.hook.chroot
-
-sudo mkdir -p /root/isolinux config/includes.chroot/root/isolinux
-sudo find /usr -name "isolinux.bin" -exec cp -f {} /root/isolinux/ \; -exec cp -f {} config/includes.chroot/root/isolinux/ \; 2>/dev/null || true
-sudo find /usr -name "*.c32" -exec cp -f {} /root/isolinux/ \; -exec cp -f {} config/includes.chroot/root/isolinux/ \; 2>/dev/null || true
+chmod +x config/hooks/binary/01-fix-isolinux.hook.binary
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
