@@ -258,10 +258,10 @@ EOF
 chmod +x config/hooks/normal/99-fix-isolinux.hook.chroot
 
 sudo sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|${DESTDIR}/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|/root/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|/root/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
-sudo sed -i 's|${DESTDIR}/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|~/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|~/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|\${HOME}/isolinux/isolinux.bin|/usr/lib/ISOLINUX/isolinux.bin|g' /usr/lib/live/build/* 2>/dev/null || true
+sudo sed -i 's|\${HOME}/isolinux/vesamenu.c32|/usr/lib/syslinux/modules/bios/vesamenu.c32|g' /usr/lib/live/build/* 2>/dev/null || true
 
 sudo lb build
 cp *.iso "$GITHUB_WORKSPACE/mytvos.iso"
