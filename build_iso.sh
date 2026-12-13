@@ -4,7 +4,7 @@ set -e
 U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 MIRROR="http://deb.debian.org/debian"
 
-sudo apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils
+apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
