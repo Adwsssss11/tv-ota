@@ -6,6 +6,7 @@ on:
       - 'tv_os.cpp'
       - 'version.txt'
       - 'build_iso.sh'
+      - '.github/workflows/build.yml'
 
 jobs:
   build:
@@ -13,15 +14,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ставим компилятор, SDL2 и live-build
+      - name: Компилируем tv_os под Debian 12 (GLIBC 2.36)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            debian:bookworm bash -c "
+              apt-get update && \
+              apt-get install -y g++ libsdl2-dev libsdl2-ttf-dev && \
+              g++ -O3 -s -std=c++17 /workspace/tv_os.cpp -o /workspace/tv_os -lSDL2 -lSDL2_ttf
+            "
 
-      - name: Компилируем tv_os
-        run: g++ -O3 -s -std=c++17 tv_os.cpp -o tv_os -lSDL2 -lSDL2_ttf
+      - name: Выкладываем свежий tv_os для OTA (за 15 секунд!)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          files: |
+            tv_os
+            version.txt
 
-      - name: Собираем tv_os и загрузочный ISO-образ внутри чистого Debian 12
+      - name: Собираем загрузочный ISO-образ внутри чистого Debian 12
+        if: contains(github.event.head_commit.message, 'iso') || contains(join(github.event.commits.*.modified, ','), 'build_iso.sh')
         run: |
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE:/workspace" \
@@ -29,16 +41,14 @@ jobs:
             debian:bookworm bash -c "
               apt-get update && \
               apt-get install -y live-build debootstrap xorriso isolinux syslinux-common syslinux-utils g++ libsdl2-dev libsdl2-ttf-dev curl && \
-              g++ -O3 -s -std=c++17 /workspace/tv_os.cpp -o /workspace/tv_os -lSDL2 -lSDL2_ttf && \
               chmod +x /workspace/build_iso.sh && \
               /workspace/build_iso.sh
             "
 
-      - name: Выкладываем прошивку и ISO в Release
+      - name: Обновляем ISO в Release
+        if: contains(github.event.head_commit.message, 'iso') || contains(join(github.event.commits.*.modified, ','), 'build_iso.sh')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           files: |
-            tv_os
-            version.txt
             mytvos.iso
