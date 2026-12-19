@@ -81,20 +81,24 @@ std::vector<WifiNet> scanWifi() {
 
 std::vector<BtDev> scanBluetooth() {
     std::vector<BtDev> list;
-    int r = system("bluetoothctl power on >/dev/null 2>&1 && timeout 3 bluetoothctl scan on >/dev/null 2>&1 || true"); (void)r;
-    std::string out = runCmd("bluetoothctl devices 2>/dev/null");
+    if (!fs::exists("/sys/class/bluetooth") || fs::is_empty("/sys/class/bluetooth")) {
+        return list;
+    }
+    int r = system("timeout 2 bluetoothctl power on >/dev/null 2>&1 || true"); (void)r;
+    std::string out = runCmd("timeout 2 bluetoothctl devices 2>/dev/null");
     std::istringstream ss(out);
     std::string line;
     while (std::getline(ss, line)) {
         if (line.rfind("Device ", 0) == 0 && line.size() > 25) {
             std::string mac = line.substr(7, 17);
             std::string name = line.substr(25);
-            bool conn = !runCmd("bluetoothctl info " + mac + " 2>/dev/null | grep 'Connected: yes'").empty();
+            bool conn = !runCmd("timeout 1 bluetoothctl info " + mac + " 2>/dev/null | grep 'Connected: yes'").empty();
             list.push_back({ mac, name, conn });
         }
     }
     return list;
 }
+
 
 void mountAllUsb() {
     int r = system("mkdir -p /media && for dev in /dev/sd[b-z][1-9]* /dev/nvme[1-9]n1p*; do [ -b \"$dev\" ] && mnt=\"/media/usb_$(basename $dev)\" && mkdir -p \"$mnt\" && mountpoint -q \"$mnt\" || mount \"$dev\" \"$mnt\" 2>/dev/null || true; done");
@@ -337,8 +341,13 @@ int main() {
                         if (k == SDLK_DOWN && subIdx < maxOpt) subIdx++;
                         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
                             if (subIdx == 0) { screen = 4; subIdx = 0; wifiList = scanWifi(); }
-                            else if (subIdx == 1) { screen = 5; subIdx = 0; btList = scanBluetooth(); }
-                            else if (subIdx == 2) {
+                            else if (subIdx == 1) {
+                                if (!fs::exists("/sys/class/bluetooth") || fs::is_empty("/sys/class/bluetooth")) {
+                                    showToast("Bluetooth-адаптер не обнаружен на этом устройстве");
+                                } else {
+                                    screen = 5; subIdx = 0; btList = scanBluetooth();
+                                }
+                            } else if (subIdx == 2) {
                                 if (fs::exists("/opt/tv-os/.nightlight")) { int r = system("rm -f /opt/tv-os/.nightlight"); (void)r; showToast("Ночной свет выключен"); }
                                 else { int r = system("touch /opt/tv-os/.nightlight"); (void)r; showToast("Ночной свет включён"); }
                             } else if (subIdx == 3) {
