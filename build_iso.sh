@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-U="https://""https://github.com""Adwsssss11/tv-ota/""releases/download/latest"
-MIRROR="http://""deb.""debian.org/debian"
+U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
+MIRROR="https://deb.debian.org/debian"
 
 apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils
 
@@ -23,7 +23,6 @@ lb config \
   --binary-images iso-hybrid \
   --bootappend-live "boot=live components username=root quiet rootdelay=5 loglevel=0 vt.global_cursor_default=0" \
   --archive-areas "main contrib non-free-firmware"
-
 echo "linux-image-amd64 live-boot systemd-sysv xorg xinit dbus-x11 xserver-xorg-video-all xserver-xorg-input-all openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes psmisc g++ isolinux syslinux-common syslinux-utils" > config/package-lists/tv.list.chroot
 
 mkdir -p config/includes.chroot/opt/tv-os config/includes.chroot/root/.config/openbox config/includes.chroot/etc/systemd/system/getty@tty1.service.d config/includes.chroot/etc/modprobe.d config/hooks/live
@@ -51,7 +50,6 @@ cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
   </applications>
 </openbox_config>
 EOF
-
 cat << EOF > config/includes.chroot/opt/tv-os/ota_check.sh
 #!/bin/bash
 URL="$U"
@@ -89,43 +87,86 @@ echo "0" > /tmp/ota_progress
 ) >/dev/null 2>&1 &
 EOF
 chmod +x config/includes.chroot/opt/tv-os/ota_update.sh
-
 cat << 'EOF' > config/includes.chroot/opt/tv-os/do_install.sh
 #!/bin/bash
 set -e
 ACTION=$1
-DISK=$2
+TARGET=$2
 
 set_prog() {
     echo "$1|$2" > /tmp/install_progress
 }
 
-if [ "$ACTION" = "wipe" ]; then
-    wipefs -a "$DISK" >/dev/null 2>&1 || true
-    parted -s "$DISK" mklabel msdos >/dev/null 2>&1
+get_parent_disk() {
+    local dev="$1"
+    if [[ "$dev" == *"nvme"* ]] || [[ "$dev" == *"mmcblk"* ]]; then
+        echo "$dev" | sed -E 's/p[0-9]+$//'
+    else
+        echo "$dev" | sed -E 's/[0-9]+$//'
+    fi
+}
+
+if [ "$ACTION" = "delete" ]; then
+    DISK=$(get_parent_disk "$TARGET")
+    PARTNUM=$(echo "$TARGET" | grep -oE '[0-9]+$' || true)
+    if [ -n "$PARTNUM" ] && [ "$TARGET" != "$DISK" ]; then
+        wipefs -a "$TARGET" >/dev/null 2>&1 || true
+        parted -s "$DISK" rm "$PARTNUM" >/dev/null 2>&1 || true
+    else
+        wipefs -a "$DISK" >/dev/null 2>&1 || true
+        parted -s "$DISK" mklabel msdos >/dev/null 2>&1 || true
+    fi
+    partprobe "$DISK" >/dev/null 2>&1 || true
     exit 0
 fi
 
 if [ "$ACTION" = "format" ]; then
+    DISK=$(get_parent_disk "$TARGET")
+    if [ "$TARGET" = "$DISK" ]; then
+        wipefs -a "$DISK" >/dev/null 2>&1 || true
+        parted -s "$DISK" mklabel msdos
+        parted -s "$DISK" mkpart primary ext4 1MiB 100%
+        parted -s "$DISK" set 1 boot on
+        partprobe "$DISK" >/dev/null 2>&1 || true
+        TARGET="${DISK}1"
+        [[ "$DISK" == *"nvme"* ]] && TARGET="${DISK}p1"
+    fi
+    mkfs.ext4 -F "$TARGET" >/dev/null 2>&1
+    exit 0
+fi
+
+if [ "$ACTION" = "create" ]; then
+    DISK=$(get_parent_disk "$TARGET")
+    parted -s "$DISK" print >/dev/null 2>&1 || parted -s "$DISK" mklabel msdos
+    parted -s "$DISK" mkpart primary ext4 1MiB 100% >/dev/null 2>&1 || true
+    partprobe "$DISK" >/dev/null 2>&1 || true
+    sleep 1
+    NEWPART=$(lsblk -lnpo NAME "$DISK" | tail -n 1)
+    [ -n "$NEWPART" ] && [ "$NEWPART" != "$DISK" ] && mkfs.ext4 -F "$NEWPART" >/dev/null 2>&1
+    exit 0
+fi
+EOF
+cat << 'EOF' >> config/includes.chroot/opt/tv-os/do_install.sh
+
+DISK=$(get_parent_disk "$TARGET")
+PART="$TARGET"
+
+set_prog 5 "Подготовка раздела $PART..."
+if [ "$PART" = "$DISK" ]; then
     wipefs -a "$DISK" >/dev/null 2>&1 || true
     parted -s "$DISK" mklabel msdos
     parted -s "$DISK" mkpart primary ext4 1MiB 100%
     parted -s "$DISK" set 1 boot on
+    partprobe "$DISK" >/dev/null 2>&1 || true
     PART="${DISK}1"
     [[ "$DISK" == *"nvme"* ]] && PART="${DISK}p1"
     mkfs.ext4 -F "$PART" >/dev/null 2>&1
-    exit 0
+else
+    FSTYPE=$(blkid -s TYPE -o value "$PART" 2>/dev/null || true)
+    if [ "$FSTYPE" != "ext4" ]; then
+        mkfs.ext4 -F "$PART" >/dev/null 2>&1
+    fi
 fi
-
-set_prog 5 "Подготовка и форматирование диска $DISK..."
-wipefs -a "$DISK" >/dev/null 2>&1 || true
-parted -s "$DISK" mklabel msdos
-parted -s "$DISK" mkpart primary ext4 1MiB 100%
-parted -s "$DISK" set 1 boot on
-
-PART="${DISK}1"
-[[ "$DISK" == *"nvme"* ]] && PART="${DISK}p1"
-mkfs.ext4 -F "$PART" >/dev/null 2>&1
 
 set_prog 15 "Монтирование целевого раздела..."
 mkdir -p /mnt/target
@@ -143,7 +184,7 @@ while kill -0 $PID 2>/dev/null; do
 done
 wait $PID
 
-set_prog 88 "Очистка кэша и настройка разделов..."
+set_prog 88 "Настройка окружения и файловой системы..."
 chroot /mnt/target apt-get clean
 rm -rf /mnt/target/var/lib/apt/lists/* /mnt/target/tmp/*
 
@@ -170,36 +211,53 @@ cat << 'EOF' > config/hooks/live/01-plymouth.hook.chroot
 plymouth-set-default-theme -R spinner 2>/dev/null || true
 EOF
 chmod +x config/hooks/live/01-plymouth.hook.chroot
-
 cat << 'EOF' > installer.cpp
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <string>
 #include <vector>
 #include <fstream>
+#include <sstream>
 #include <cstdio>
 #include <cstdlib>
 
-struct DiskInfo {
+struct PartRow {
     std::string dev;
-    std::string label;
+    std::string name;
+    std::string totalSize;
+    std::string fsInfo;
+    std::string partType;
 };
 
-std::vector<DiskInfo> getDisks() {
-    std::vector<DiskInfo> list;
-    FILE* p = popen("lsblk -d -n -p -o NAME,SIZE,MODEL 2>/dev/null | grep -E '/dev/(sd|nvme|vd|hd)'", "r");
-    if (!p) return list;
-    char buf[256];
+std::vector<PartRow> scanPartitions() {
+    std::vector<PartRow> rows;
+    FILE* p = popen("lsblk -lnpo NAME,SIZE,FSTYPE,TYPE,LABEL 2>/dev/null | grep -E '/dev/(sd|nvme|vd|hd)'", "r");
+    if (!p) return rows;
+    char buf[512];
+    int diskNum = -1, partNum = 0;
     while (fgets(buf, sizeof(buf), p)) {
         std::string line(buf);
         while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-        size_t sp = line.find(' ');
-        if (sp != std::string::npos) {
-            list.push_back({ line.substr(0, sp), line });
+        std::istringstream ss(line);
+        std::string dev, size, fstype, type, label;
+        ss >> dev >> size >> fstype >> type;
+        std::getline(ss, label);
+        while (!label.empty() && label.front() == ' ') label.erase(label.begin());
+
+        if (type == "disk") {
+            diskNum++;
+            partNum = 0;
+            rows.push_back({ dev, "Диск " + std::to_string(diskNum) + " (" + dev + ")", size, "Весь диск", "Накопитель" });
+        } else if (type == "part") {
+            partNum++;
+            std::string title = "  Диск " + std::to_string(diskNum) + " Раздел " + std::to_string(partNum);
+            if (!label.empty()) title += ": " + label;
+            std::string fsStr = fstype.empty() ? "Не размечен" : fstype;
+            rows.push_back({ dev, title, size, fsStr, "Основной" });
         }
     }
     pclose(p);
-    return list;
+    return rows;
 }
 
 void drawText(SDL_Renderer* r, TTF_Font* f, const std::string& t, int x, int y, SDL_Color c) {
@@ -233,7 +291,6 @@ int readProgress(std::string& stageOut) {
     stageOut = line.substr(pos + 1);
     return (pct < 0) ? 0 : (pct > 100 ? 100 : pct);
 }
-
 int main() {
     int q = system("plymouth quit 2>/dev/null || true"); (void)q;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "2");
@@ -242,126 +299,150 @@ int main() {
     SDL_Window* win = SDL_CreateWindow("Установка MyTV OS", 0, 0, 1280, 720, SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
-    TTF_Font* h1 = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28);
-    TTF_Font* p  = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18);
+    TTF_Font* h1 = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 26);
+    TTF_Font* p  = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 17);
     TTF_Font* sm = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15);
 
-    std::vector<DiskInfo> disks = getDisks();
-    int step = 0, diskIdx = 0, actIdx = 0, targetPct = 0;
+    std::vector<PartRow> rows = scanPartitions();
+    int step = 0; // 0-таблица разделов, 1-прогресс установки, 2-завершено
+    int selRow = 0, selBtn = 4; // 0-Обновить, 1-Удалить, 2-Форматировать, 3-Создать, 4-Далее
+    int targetPct = 0;
     float smoothPct = 0.0f;
     bool started = false, running = true;
-    std::string statusMsg, stageText = "Подготовка...";
+    std::string statusNote, stageText = "Подготовка...";
     SDL_Event e;
+
+    auto runDiskAction = [&](int btn) {
+        if (rows.empty() && btn != 0) return;
+        std::string dev = rows.empty() ? "" : rows[selRow].dev;
+        if (btn == 0) {
+            rows = scanPartitions();
+            selRow = 0;
+            statusNote = "Список разделов обновлён.";
+        } else if (btn == 1) {
+            int r = system(("/opt/tv-os/do_install.sh delete " + dev).c_str()); (void)r;
+            rows = scanPartitions();
+            if (selRow >= (int)rows.size()) selRow = std::max(0, (int)rows.size() - 1);
+            statusNote = "Выбранный раздел или диск очищен.";
+        } else if (btn == 2) {
+            int r = system(("/opt/tv-os/do_install.sh format " + dev).c_str()); (void)r;
+            rows = scanPartitions();
+            statusNote = "Раздел отформатирован в ext4.";
+        } else if (btn == 3) {
+            int r = system(("/opt/tv-os/do_install.sh create " + dev).c_str()); (void)r;
+            rows = scanPartitions();
+            statusNote = "Новый раздел создан и отформатирован.";
+        } else if (btn == 4) {
+            step = 1;
+        }
+    };
 
     while (running) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
             if (e.type == SDL_KEYDOWN) {
                 SDL_Keycode k = e.key.keysym.sym;
-                if (step == 0 && !disks.empty()) {
-                    if (k == SDLK_UP && diskIdx > 0) diskIdx--;
-                    if (k == SDLK_DOWN && diskIdx < (int)disks.size() - 1) diskIdx++;
-                    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { step = 1; actIdx = 0; statusMsg.clear(); }
-                } else if (step == 1) {
-                    if (k == SDLK_UP && actIdx > 0) actIdx--;
-                    if (k == SDLK_DOWN && actIdx < 3) actIdx++;
-                    if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) step = 0;
-                    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-                        std::string dev = disks[diskIdx].dev;
-                        if (actIdx == 0) { step = 2; }
-                        else if (actIdx == 1) {
-                            int r = system(("/opt/tv-os/do_install.sh format " + dev).c_str()); (void)r;
-                            statusMsg = "Разделы пересозданы и отформатированы в ext4.";
-                        } else if (actIdx == 2) {
-                            int r = system(("/opt/tv-os/do_install.sh wipe " + dev).c_str()); (void)r;
-                            statusMsg = "Все разделы и данные на диске удалены.";
-                        } else if (actIdx == 3) {
-                            step = 0;
-                        }
-                    }
-                } else if (step == 3 && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
+                if (step == 0) {
+                    if (k == SDLK_UP && selRow > 0) selRow--;
+                    if (k == SDLK_DOWN && selRow < (int)rows.size() - 1) selRow++;
+                    if (k == SDLK_LEFT) selBtn = (selBtn + 4) % 5;
+                    if (k == SDLK_RIGHT) selBtn = (selBtn + 1) % 5;
+                    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) runDiskAction(selBtn);
+                } else if (step == 2 && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
                     int r = system("reboot"); (void)r;
                 }
             }
         }
-
-        SDL_SetRenderDrawColor(ren, 14, 72, 130, 255); SDL_RenderClear(ren);
+        SDL_SetRenderDrawColor(ren, 16, 76, 138, 255); SDL_RenderClear(ren);
         int W, H; SDL_GetRendererOutputSize(ren, &W, &H);
-        SDL_Rect box = { (W - 780) / 2, (H - 500) / 2, 780, 500 };
+        SDL_Rect box = { (W - 860) / 2, (H - 540) / 2, 860, 540 };
         SDL_SetRenderDrawColor(ren, 248, 249, 251, 255); SDL_RenderFillRect(ren, &box);
-        int bx = box.x + 45, by = box.y + 40;
-        SDL_Color dark = { 28, 30, 35, 255 }, gray = { 105, 115, 128, 255 }, blue = { 0, 102, 190, 255 }, white = { 255, 255, 255, 255 };
+        int bx = box.x + 36, by = box.y + 30;
+        SDL_Color dark = { 28, 30, 35, 255 }, gray = { 95, 105, 118, 255 }, blue = { 0, 102, 190, 255 }, white = { 255, 255, 255, 255 };
 
         if (step == 0) {
-            drawText(ren, h1, "Установка MyTV OS", bx, by, blue);
-            drawText(ren, p, "Выберите накопитель для установки системы:", bx, by + 55, dark);
-            if (disks.empty()) {
-                drawText(ren, p, "Накопители не обнаружены. Проверьте подключение диска.", bx, by + 130, { 200, 40, 40, 255 });
-            } else {
-                for (int i = 0; i < (int)disks.size(); ++i) {
-                    SDL_Rect row = { bx, by + 105 + i * 64, 690, 54 };
-                    SDL_SetRenderDrawColor(ren, i == diskIdx ? 208 : 236, i == diskIdx ? 230 : 239, i == diskIdx ? 252 : 244, 255);
-                    SDL_RenderFillRect(ren, &row);
-                    drawText(ren, p, disks[i].label, bx + 20, by + 120 + i * 64, dark);
+            drawText(ren, h1, "Где вы хотите установить MyTV OS?", bx, by, blue);
+
+            // Шапка таблицы как в установщике Windows
+            SDL_Rect tbl = { bx, by + 52, 788, 290 };
+            SDL_SetRenderDrawColor(ren, 255, 255, 255, 255); SDL_RenderFillRect(ren, &tbl);
+            SDL_SetRenderDrawColor(ren, 195, 202, 212, 255); SDL_RenderDrawRect(ren, &tbl);
+
+            SDL_Rect hdr = { bx + 1, by + 53, 786, 34 };
+            SDL_SetRenderDrawColor(ren, 238, 241, 246, 255); SDL_RenderFillRect(ren, &hdr);
+            drawText(ren, sm, "Имя", bx + 16, by + 61, dark);
+            drawText(ren, sm, "Общий размер", bx + 380, by + 61, dark);
+            drawText(ren, sm, "Файловая система", bx + 525, by + 61, dark);
+            drawText(ren, sm, "Тип", bx + 685, by + 61, dark);
+
+            int maxVis = 6, start = (selRow >= maxVis) ? (selRow - maxVis + 1) : 0;
+            for (int i = start; i < (int)rows.size() && i < start + maxVis; ++i) {
+                int ry = by + 90 + (i - start) * 40;
+                if (i == selRow) {
+                    SDL_Rect rsel = { bx + 2, ry, 784, 38 };
+                    SDL_SetRenderDrawColor(ren, 204, 228, 252, 255); SDL_RenderFillRect(ren, &rsel);
                 }
+                drawText(ren, p, rows[i].name, bx + 16, ry + 8, dark);
+                drawText(ren, p, rows[i].totalSize, bx + 380, ry + 8, dark);
+                drawText(ren, p, rows[i].fsInfo, bx + 525, ry + 8, dark);
+                drawText(ren, p, rows[i].partType, bx + 685, ry + 8, dark);
             }
-            drawText(ren, sm, "Выбор диска: вверх и вниз • Продолжить: подтвердить", bx, by + 405, gray);
+
+            // Панель действий под таблицей: Обновить, Удалить, Форматировать, Создать
+            std::vector<std::string> tools = { "Обновить", "Удалить", "Форматировать", "Создать" };
+            for (int b = 0; b < 4; ++b) {
+                SDL_Rect tb = { bx + b * 165, by + 358, 155, 36 };
+                SDL_SetRenderDrawColor(ren, selBtn == b ? 0 : 232, selBtn == b ? 118 : 236, selBtn == b ? 212 : 242, 255);
+                SDL_RenderFillRect(ren, &tb);
+                drawTextCenter(ren, sm, tools[b], tb.x + 77, tb.y + 9, selBtn == b ? white : dark);
+            }
+
+            // Кнопка Далее справа внизу
+            SDL_Rect nextBtn = { bx + 638, by + 435, 150, 42 };
+            SDL_SetRenderDrawColor(ren, selBtn == 4 ? 0 : 210, selBtn == 4 ? 118 : 218, selBtn == 4 ? 212 : 228, 255);
+            SDL_RenderFillRect(ren, &nextBtn);
+            drawTextCenter(ren, p, "Далее", nextBtn.x + 75, nextBtn.y + 10, selBtn == 4 ? white : dark);
+
+            if (!statusNote.empty()) drawText(ren, sm, statusNote, bx, by + 406, { 18, 135, 65, 255 });
+            drawText(ren, sm, "Раздел: вверх и вниз • Действие: влево и вправо • Выполнить: подтвердить", bx, by + 448, gray);
         } else if (step == 1) {
-            drawText(ren, h1, "Управление накопителем", bx, by, blue);
-            drawText(ren, sm, "Выбранный диск: " + disks[diskIdx].label, bx, by + 45, gray);
-            std::vector<std::string> actions = {
-                "Установить MyTV OS на этот диск",
-                "Форматировать диск (ext4)",
-                "Удалить все разделы с диска",
-                "Назад к выбору диска"
-            };
-            for (int i = 0; i < (int)actions.size(); ++i) {
-                SDL_Rect row = { bx, by + 95 + i * 62, 690, 52 };
-                SDL_SetRenderDrawColor(ren, i == actIdx ? 208 : 236, i == actIdx ? 230 : 239, i == actIdx ? 252 : 244, 255);
-                SDL_RenderFillRect(ren, &row);
-                drawText(ren, p, actions[i], bx + 20, by + 110 + i * 62, dark);
-            }
-            if (!statusMsg.empty()) drawText(ren, sm, statusMsg, bx, by + 358, { 18, 135, 65, 255 });
-            drawText(ren, sm, "Выбор действия: вверх и вниз • Выполнить: подтвердить", bx, by + 405, gray);
-        } else if (step == 2) {
             if (!started) {
                 started = true;
                 int q1 = system("echo '2|Инициализация установщика...' > /tmp/install_progress"); (void)q1;
-                int q2 = system(("/opt/tv-os/do_install.sh install " + disks[diskIdx].dev + " &").c_str()); (void)q2;
+                int q2 = system(("/opt/tv-os/do_install.sh install " + rows[selRow].dev + " &").c_str()); (void)q2;
             }
             targetPct = readProgress(stageText);
             smoothPct += (targetPct - smoothPct) * 0.12f;
             if (targetPct == 100 && smoothPct > 99.4f) smoothPct = 100.0f;
             int dispPct = (int)(smoothPct + 0.5f);
 
-            drawText(ren, h1, "Установка MyTV OS...", bx, by, blue);
-            drawText(ren, p, stageText, bx, by + 65, dark);
-            drawText(ren, sm, "Не выключайте питание до завершения процесса.", bx, by + 105, gray);
+            drawText(ren, h1, "Установка MyTV OS...", bx, by + 20, blue);
+            drawText(ren, p, stageText, bx, by + 85, dark);
+            drawText(ren, sm, "Не выключайте питание до завершения процесса.", bx, by + 125, gray);
 
-            SDL_Rect barBg = { bx, by + 185, 690, 34 };
+            SDL_Rect barBg = { bx, by + 210, 788, 36 };
             SDL_SetRenderDrawColor(ren, 224, 228, 234, 255); SDL_RenderFillRect(ren, &barBg);
-            int fillW = (int)(690.0f * (smoothPct / 100.0f));
+            int fillW = (int)(788.0f * (smoothPct / 100.0f));
             if (fillW > 0) {
-                SDL_Rect barFill = { bx, by + 185, fillW, 34 };
+                SDL_Rect barFill = { bx, by + 210, fillW, 36 };
                 SDL_SetRenderDrawColor(ren, 0, 118, 212, 255); SDL_RenderFillRect(ren, &barFill);
             }
-            drawTextCenter(ren, p, std::to_string(dispPct) + "%", bx + 345, by + 190, (dispPct > 52) ? white : dark);
+            drawTextCenter(ren, p, std::to_string(dispPct) + "%", bx + 394, by + 216, (dispPct > 52) ? white : dark);
 
-            if (dispPct >= 100) { SDL_Delay(400); step = 3; }
-        } else if (step == 3) {
-            drawText(ren, h1, "MyTV OS успешно установлена", bx, by, { 18, 135, 65, 255 });
-            drawText(ren, p, "Система готова к первому запуску.", bx, by + 65, dark);
-            drawText(ren, sm, "Перед перезагрузкой извлеките установочную флешку или диск.", bx, by + 105, gray);
-            SDL_Rect btn = { bx, by + 310, 260, 50 };
+            if (dispPct >= 100) { SDL_Delay(400); step = 2; }
+        } else if (step == 2) {
+            drawText(ren, h1, "MyTV OS успешно установлена", bx, by + 20, { 18, 135, 65, 255 });
+            drawText(ren, p, "Система готова к первому запуску.", bx, by + 85, dark);
+            drawText(ren, sm, "Перед перезагрузкой извлеките установочную флешку или диск.", bx, by + 125, gray);
+            SDL_Rect btn = { bx + 548, by + 420, 240, 48 };
             SDL_SetRenderDrawColor(ren, 18, 135, 65, 255); SDL_RenderFillRect(ren, &btn);
-            drawTextCenter(ren, p, "Перезагрузить", bx + 130, by + 324, white);
+            drawTextCenter(ren, p, "Перезагрузить", btn.x + 120, btn.y + 13, white);
         }
         SDL_RenderPresent(ren);
     }
     return 0;
 }
 EOF
-
 g++ -O3 -s -std=c++17 installer.cpp -o config/includes.chroot/opt/tv-os/installer -lSDL2 -lSDL2_ttf
 cp "$GITHUB_WORKSPACE/tv_os" config/includes.chroot/opt/tv-os/tv_os
 cp "$GITHUB_WORKSPACE/version.txt" config/includes.chroot/opt/tv-os/version.txt
@@ -393,7 +474,6 @@ if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
     startx >/tmp/xorg.log 2>&1
 fi
 EOF
-
 sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
 lb build
