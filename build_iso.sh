@@ -4,7 +4,7 @@ set -e
 U="https://github.com/Adwsssss11/tv-ota/releases/download/latest"
 MIRROR="https://deb.debian.org/debian"
 
-apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils
+apt-get update -qq && apt-get install -y -qq isolinux syslinux-common syslinux-utils grub-pc-bin xorriso
 
 rm -rf ~/mytvos-final && mkdir -p ~/mytvos-final && cd ~/mytvos-final
 
@@ -21,13 +21,24 @@ lb config \
   --mirror-chroot "$MIRROR" \
   --mirror-binary "$MIRROR" \
   --binary-images iso-hybrid \
-  --bootappend-live "boot=live components username=root quiet rootdelay=5 loglevel=0 vt.global_cursor_default=0" \
+  --bootappend-live "boot=live components username=root quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0" \
   --archive-areas "main contrib non-free-firmware"
-echo "linux-image-amd64 live-boot systemd-sysv xorg xinit dbus-x11 xserver-xorg-video-all xserver-xorg-input-all openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes psmisc g++ isolinux syslinux-common syslinux-utils" > config/package-lists/tv.list.chroot
+echo "linux-image-amd64 live-boot systemd-sysv xorg xinit dbus-x11 xserver-xorg-video-all xserver-xorg-input-all openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes python3-pil psmisc g++ isolinux syslinux-common syslinux-utils" > config/package-lists/tv.list.chroot
 
-mkdir -p config/includes.chroot/opt/tv-os config/includes.chroot/root/.config/openbox config/includes.chroot/etc/systemd/system/getty@tty1.service.d config/includes.chroot/etc/modprobe.d config/hooks/live
+mkdir -p config/includes.chroot/opt/tv-os config/includes.chroot/root/.config/openbox config/includes.chroot/etc/systemd/system/getty@tty1.service.d config/includes.chroot/etc/modprobe.d config/hooks/live config/includes.binary/isolinux
 
 echo "blacklist pcspkr" > config/includes.chroot/etc/modprobe.d/nobeep.conf
+
+cat << 'EOF' > config/includes.binary/isolinux/isolinux.cfg
+DEFAULT mytv
+TIMEOUT 10
+PROMPT 0
+
+LABEL mytv
+  MENU LABEL MyTV OS (Start / Install)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components username=root quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0
+EOF
 
 cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,43 +61,44 @@ cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
   </applications>
 </openbox_config>
 EOF
-cat << EOF > config/includes.chroot/opt/tv-os/ota_check.sh
-#!/bin/bash
-URL="$U"
-DIR="/opt/tv-os"
+echo "linux-image-amd64 live-boot systemd-sysv xorg xinit dbus-x11 xserver-xorg-video-all xserver-xorg-input-all openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes python3-pil psmisc g++ isolinux syslinux-common syslinux-utils" > config/package-lists/tv.list.chroot
 
-if ! ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then exit 0; fi
+mkdir -p config/includes.chroot/opt/tv-os config/includes.chroot/root/.config/openbox config/includes.chroot/etc/systemd/system/getty@tty1.service.d config/includes.chroot/etc/modprobe.d config/hooks/live config/includes.binary/isolinux
 
-REMOTE_VER=\$(curl -fsSL --max-time 5 "\$URL/version.txt" | tr -d '[:space:]')
-LOCAL_VER=\$(cat "\$DIR/version.txt" 2>/dev/null | tr -d '[:space:]')
+echo "blacklist pcspkr" > config/includes.chroot/etc/modprobe.d/nobeep.conf
 
-if [ -n "\$REMOTE_VER" ] && [ "\$REMOTE_VER" != "\$LOCAL_VER" ] && [[ "\$REMOTE_VER" =~ ^[0-9.]+$ ]]; then
-    echo "\$REMOTE_VER" > "\$DIR/.update_available"
-else
-    rm -f "\$DIR/.update_available"
-fi
+cat << 'EOF' > config/includes.binary/isolinux/isolinux.cfg
+DEFAULT mytv
+TIMEOUT 10
+PROMPT 0
+
+LABEL mytv
+  MENU LABEL MyTV OS (Start / Install)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components username=root quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0
 EOF
-chmod +x config/includes.chroot/opt/tv-os/ota_check.sh
 
-cat << EOF > config/includes.chroot/opt/tv-os/ota_update.sh
-#!/bin/bash
-URL="$U"
-DIR="/opt/tv-os"
-
-echo "0" > /tmp/ota_progress
-(
-  curl -fL "\$URL/tv_os" -o "\$DIR/tv_os.new" 2>&1 | \
-  tr '\r' '\n' | awk '{for(i=1;i<=NF;i++) if(\$i ~ /^[0-9.]+%$/) {gsub(/%/,"",\$i); print int(\$i) > "/tmp/ota_progress"; fflush()}}'
-  if [ -s "\$DIR/tv_os.new" ]; then
-      chmod +x "\$DIR/tv_os.new"
-      mv -f "\$DIR/tv_os.new" "\$DIR/tv_os"
-      curl -fsSL "\$URL/version.txt" -o "\$DIR/version.txt"
-      rm -f "\$DIR/.update_available"
-  fi
-  echo "100" > /tmp/ota_progress
-) >/dev/null 2>&1 &
+cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org">
+  <keyboard>
+    <keybind key="XF86HomePage"><action name="Execute"><command>killall chromium vlc smplayer kodi 2>/dev/null || true</command></action></keybind>
+    <keybind key="Home"><action name="Execute"><command>killall chromium vlc smplayer kodi 2>/dev/null || true</command></action></keybind>
+    <keybind key="XF86Back"><action name="Close"/></keybind>
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute"><command>pactl set-sink-volume @DEFAULT_SINK@ +5%</command></action></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute"><command>pactl set-sink-volume @DEFAULT_SINK@ -5%</command></action></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute"><command>pactl set-sink-mute @DEFAULT_SINK@ toggle</command></action></keybind>
+    <keybind key="XF86PowerOff"><action name="Execute"><command>poweroff</command></action></keybind>
+  </keyboard>
+  <applications>
+    <application class="*">
+      <decor>no</decor>
+      <maximized>true</maximized>
+      <fullscreen>yes</fullscreen>
+    </application>
+  </applications>
+</openbox_config>
 EOF
-chmod +x config/includes.chroot/opt/tv-os/ota_update.sh
 cat << 'EOF' > config/includes.chroot/opt/tv-os/do_install.sh
 #!/bin/bash
 set -e
@@ -146,6 +158,7 @@ if [ "$ACTION" = "create" ]; then
     exit 0
 fi
 EOF
+
 cat << 'EOF' >> config/includes.chroot/opt/tv-os/do_install.sh
 
 DISK=$(get_parent_disk "$TARGET")
@@ -184,7 +197,7 @@ while kill -0 $PID 2>/dev/null; do
 done
 wait $PID
 
-set_prog 88 "Настройка окружения и файловой системы..."
+set_prog 88 "Настройка окружения и заставки..."
 chroot /mnt/target apt-get clean
 rm -rf /mnt/target/var/lib/apt/lists/* /mnt/target/tmp/*
 
@@ -193,11 +206,13 @@ echo "UUID=$UUID / ext4 defaults,noatime 0 1" > /mnt/target/etc/fstab
 mkdir -p /mnt/target/home/tvuser/storage/{Movies,Music,Downloads}
 touch /mnt/target/opt/tv-os/.installed
 
-set_prog 94 "Установка и настройка загрузчика..."
+set_prog 94 "Установка загрузчика и темы Plymouth..."
 for d in dev proc sys run; do mount --bind /$d /mnt/target/$d; done
 sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /mnt/target/etc/default/grub
-sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet rootdelay=5"/' /mnt/target/etc/default/grub
+sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0"/' /mnt/target/etc/default/grub
 grep -q "GRUB_TIMEOUT_STYLE" /mnt/target/etc/default/grub || echo 'GRUB_TIMEOUT_STYLE=hidden' >> /mnt/target/etc/default/grub
+grep -q "GRUB_GFXPAYLOAD_LINUX" /mnt/target/etc/default/grub || echo 'GRUB_GFXPAYLOAD_LINUX=1280x720x32' >> /mnt/target/etc/default/grub
+chroot /mnt/target plymouth-set-default-theme -R mytv 2>/dev/null || true
 chroot /mnt/target grub-install --target=i386-pc --recheck --force "$DISK" >/dev/null 2>&1
 chroot /mnt/target update-grub >/dev/null 2>&1
 sync
@@ -206,11 +221,12 @@ set_prog 100 "Установка завершена!"
 EOF
 chmod +x config/includes.chroot/opt/tv-os/do_install.sh
 
-cat << 'EOF' > config/hooks/live/01-plymouth.hook.chroot
-#!/bin/bash
-plymouth-set-default-theme -R spinner 2>/dev/null || true
-EOF
+# Подключаем твою фирменную заставку из patch_boot.sh в сборку Live-системы
+cp "$GITHUB_WORKSPACE/patch_boot.sh" config/hooks/live/01-plymouth.hook.chroot
+sed -i 's/apt-get update/# apt-get update/' config/hooks/live/01-plymouth.hook.chroot
+sed -i 's/update-grub/update-grub 2>\/dev\/null || true/' config/hooks/live/01-plymouth.hook.chroot
 chmod +x config/hooks/live/01-plymouth.hook.chroot
+
 cat << 'EOF' > installer.cpp
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
@@ -291,6 +307,7 @@ int readProgress(std::string& stageOut) {
     stageOut = line.substr(pos + 1);
     return (pct < 0) ? 0 : (pct > 100 ? 100 : pct);
 }
+
 int main() {
     int q = system("plymouth quit 2>/dev/null || true"); (void)q;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "2");
@@ -353,6 +370,8 @@ int main() {
                 }
             }
         }
+
+
         SDL_SetRenderDrawColor(ren, 16, 76, 138, 255); SDL_RenderClear(ren);
         int W, H; SDL_GetRendererOutputSize(ren, &W, &H);
         SDL_Rect box = { (W - 860) / 2, (H - 540) / 2, 860, 540 };
@@ -363,7 +382,6 @@ int main() {
         if (step == 0) {
             drawText(ren, h1, "Где вы хотите установить MyTV OS?", bx, by, blue);
 
-            // Шапка таблицы как в установщике Windows
             SDL_Rect tbl = { bx, by + 52, 788, 290 };
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255); SDL_RenderFillRect(ren, &tbl);
             SDL_SetRenderDrawColor(ren, 195, 202, 212, 255); SDL_RenderDrawRect(ren, &tbl);
@@ -388,7 +406,6 @@ int main() {
                 drawText(ren, p, rows[i].partType, bx + 685, ry + 8, dark);
             }
 
-            // Панель действий под таблицей: Обновить, Удалить, Форматировать, Создать
             std::vector<std::string> tools = { "Обновить", "Удалить", "Форматировать", "Создать" };
             for (int b = 0; b < 4; ++b) {
                 SDL_Rect tb = { bx + b * 165, by + 358, 155, 36 };
@@ -397,7 +414,6 @@ int main() {
                 drawTextCenter(ren, sm, tools[b], tb.x + 77, tb.y + 9, selBtn == b ? white : dark);
             }
 
-            // Кнопка Далее справа внизу
             SDL_Rect nextBtn = { bx + 638, by + 435, 150, 42 };
             SDL_SetRenderDrawColor(ren, selBtn == 4 ? 0 : 210, selBtn == 4 ? 118 : 218, selBtn == 4 ? 212 : 228, 255);
             SDL_RenderFillRect(ren, &nextBtn);
@@ -443,6 +459,8 @@ int main() {
     return 0;
 }
 EOF
+
+
 g++ -O3 -s -std=c++17 installer.cpp -o config/includes.chroot/opt/tv-os/installer -lSDL2 -lSDL2_ttf
 cp "$GITHUB_WORKSPACE/tv_os" config/includes.chroot/opt/tv-os/tv_os
 cp "$GITHUB_WORKSPACE/version.txt" config/includes.chroot/opt/tv-os/version.txt
@@ -471,9 +489,23 @@ EOF
 
 cat << 'EOF' > config/includes.chroot/root/.profile
 if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
-    startx >/tmp/xorg.log 2>&1
+    exec startx -- -keeptty >/tmp/xorg.log 2>&1
 fi
 EOF
+mkdir -p config/includes.binary/boot/grub
+cp /usr/lib/ISOLINUX/isolinux.bin config/includes.binary/isolinux/ 2>/dev/null || true
+cp /usr/lib/syslinux/modules/bios/*.c32 config/includes.binary/isolinux/ 2>/dev/null || true
+cp config/includes.binary/isolinux/isolinux.cfg config/includes.binary/isolinux/syslinux.cfg
+
+cat << 'EOF' > config/includes.binary/boot/grub/grub.cfg
+set timeout=1
+set default=0
+menuentry "MyTV OS" {
+    linux /live/vmlinuz boot=live components username=root quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0
+    initrd /live/initrd.img
+}
+EOF
+
 sed -i 's|/Contents-${LB_ARCHITECTURES}.gz|/main/Contents-${LB_ARCHITECTURES}.gz|g' /usr/lib/live/build/* 2>/dev/null || true
 
 lb build
