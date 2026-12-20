@@ -242,7 +242,7 @@ struct PartRow {
 
 std::vector<PartRow> scanPartitions() {
     std::vector<PartRow> rows;
-    FILE* p = popen("lsblk -lnpo NAME,SIZE,FSTYPE,TYPE,LABEL 2>/dev/null | grep -E '/dev/(sd|nvme|vd|hd)'", "r");
+    FILE* p = popen("lsblk -lnpo NAME,TYPE,SIZE,FSTYPE,LABEL 2>/dev/null | grep -E '^/dev/(sd|nvme|vd|hd)'", "r");
     if (!p) return rows;
     char buf[512];
     int diskNum = -1, partNum = 0;
@@ -250,8 +250,8 @@ std::vector<PartRow> scanPartitions() {
         std::string line(buf);
         while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
         std::istringstream ss(line);
-        std::string dev, size, fstype, type, label;
-        ss >> dev >> size >> fstype >> type;
+        std::string dev, type, size, fstype, label;
+        ss >> dev >> type >> size >> fstype;
         std::getline(ss, label);
         while (!label.empty() && label.front() == ' ') label.erase(label.begin());
 
