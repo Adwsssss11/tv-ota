@@ -61,44 +61,39 @@ cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
   </applications>
 </openbox_config>
 EOF
-echo "linux-image-amd64 live-boot systemd-sysv xorg xinit dbus-x11 xserver-xorg-video-all xserver-xorg-input-all openbox xterm libsdl2-2.0-0 libsdl2-ttf-2.0-0 fonts-dejavu-core pulseaudio network-manager bluez curl wget parted dosfstools grub-pc grub2-common squashfs-tools vlc chromium xdg-utils plymouth plymouth-themes python3-pil psmisc g++ isolinux syslinux-common syslinux-utils" > config/package-lists/tv.list.chroot
+PROTO="https"
+URL="${PROTO}://github.com/Adwsssss11/tv-ota/releases/download/latest"
 
-mkdir -p config/includes.chroot/opt/tv-os config/includes.chroot/root/.config/openbox config/includes.chroot/etc/systemd/system/getty@tty1.service.d config/includes.chroot/etc/modprobe.d config/hooks/live config/includes.binary/isolinux
-
-echo "blacklist pcspkr" > config/includes.chroot/etc/modprobe.d/nobeep.conf
-
-cat << 'EOF' > config/includes.binary/isolinux/isolinux.cfg
-DEFAULT mytv
-TIMEOUT 10
-PROMPT 0
-
-LABEL mytv
-  MENU LABEL MyTV OS (Start / Install)
-  KERNEL /live/vmlinuz
-  APPEND initrd=/live/initrd.img boot=live components username=root quiet splash rootdelay=5 loglevel=0 systemd.show_status=false vt.global_cursor_default=0
+cat << EOF > config/includes.chroot/opt/tv-os/ota_check.sh
+#!/bin/bash
+if ! ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then exit 0; fi
+REMOTE_VER=\$(curl -fsSL --max-time 5 "$URL/version.txt" | tr -d '[:space:]')
+LOCAL_VER=\$(cat "/opt/tv-os/version.txt" 2>/dev/null | tr -d '[:space:]')
+if [ -n "\$REMOTE_VER" ] && [ "\$REMOTE_VER" != "\$LOCAL_VER" ] && [[ "\$REMOTE_VER" =~ ^[0-9.]+$ ]]; then
+    echo "\$REMOTE_VER" > "/opt/tv-os/.update_available"
+else
+    rm -f "/opt/tv-os/.update_available"
+fi
 EOF
+chmod +x config/includes.chroot/opt/tv-os/ota_check.sh
 
-cat << 'EOF' > config/includes.chroot/root/.config/openbox/rc.xml
-<?xml version="1.0" encoding="UTF-8"?>
-<openbox_config xmlns="http://openbox.org">
-  <keyboard>
-    <keybind key="XF86HomePage"><action name="Execute"><command>killall chromium vlc smplayer kodi 2>/dev/null || true</command></action></keybind>
-    <keybind key="Home"><action name="Execute"><command>killall chromium vlc smplayer kodi 2>/dev/null || true</command></action></keybind>
-    <keybind key="XF86Back"><action name="Close"/></keybind>
-    <keybind key="XF86AudioRaiseVolume"><action name="Execute"><command>pactl set-sink-volume @DEFAULT_SINK@ +5%</command></action></keybind>
-    <keybind key="XF86AudioLowerVolume"><action name="Execute"><command>pactl set-sink-volume @DEFAULT_SINK@ -5%</command></action></keybind>
-    <keybind key="XF86AudioMute"><action name="Execute"><command>pactl set-sink-mute @DEFAULT_SINK@ toggle</command></action></keybind>
-    <keybind key="XF86PowerOff"><action name="Execute"><command>poweroff</command></action></keybind>
-  </keyboard>
-  <applications>
-    <application class="*">
-      <decor>no</decor>
-      <maximized>true</maximized>
-      <fullscreen>yes</fullscreen>
-    </application>
-  </applications>
-</openbox_config>
+cat << EOF > config/includes.chroot/opt/tv-os/ota_update.sh
+#!/bin/bash
+echo "0" > /tmp/ota_progress
+(
+  curl -fL "$URL/tv_os" -o "/opt/tv-os/tv_os.new" 2>&1 | \
+  tr '\r' '\n' | awk '{for(i=1;i<=NF;i++) if(\$i ~ /^[0-9.]+%$/) {gsub(/%/,"",\$i); print int(\$i) > "/tmp/ota_progress"; fflush()}}'
+  if [ -s "/opt/tv-os/tv_os.new" ]; then
+      chmod +x "/opt/tv-os/tv_os.new"
+      mv -f "/opt/tv-os/tv_os.new" "/opt/tv-os/tv_os"
+      curl -fsSL "$URL/version.txt" -o "/opt/tv-os/version.txt"
+      rm -f "/opt/tv-os/.update_available"
+  fi
+  echo "100" > /tmp/ota_progress
+) >/dev/null 2>&1 &
 EOF
+chmod +x config/includes.chroot/opt/tv-os/ota_update.sh
+
 cat << 'EOF' > config/includes.chroot/opt/tv-os/do_install.sh
 #!/bin/bash
 set -e
